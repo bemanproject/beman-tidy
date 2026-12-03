@@ -381,6 +381,13 @@ def test__cmake_passive_projects__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/passive_projects-v4"),
         # CMAKE_CXX_STANDARD set only as a default, inside if(NOT DEFINED ...).
         Path(f"{valid_prefix}/passive_projects-v5"),
+        # Toolchain file named in CMakePresets.json, and a file it includes
+        # relative to the top-level source directory.
+        Path(f"{valid_prefix}/passive_projects-v6"),
+        # Defaults only: if(NOT <variable>) and a CACHE entry without FORCE.
+        Path(f"{valid_prefix}/passive_projects-v7"),
+        # A CMake file that cannot be parsed is skipped, not a crash.
+        Path(f"{valid_prefix}/passive_projects-v8"),
     ]
 
     run_check_for_each_path(
@@ -410,6 +417,18 @@ def test__cmake_passive_projects__invalid(repo_info, beman_standard_check_config
         Path(f"{invalid_prefix}/invalid-passive_projects-v5"),
         # Unconditional set() in the else() branch of if(NOT DEFINED ...).
         Path(f"{invalid_prefix}/invalid-passive_projects-v6"),
+        # string(APPEND CMAKE_CXX_FLAGS ...)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v7"),
+        # set(CMAKE_CXX_FLAGS_RELEASE ...)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v8"),
+        # set(CMAKE_CXX_EXTENSIONS OFF)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v9"),
+        # set(CMAKE_CXX_STANDARD ... PARENT_SCOPE) inside a function().
+        Path(f"{invalid_prefix}/invalid-passive_projects-v10"),
+        # CACHE entry with FORCE replaces the user's value.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v11"),
+        # list(APPEND CMAKE_CXX_FLAGS ...)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v12"),
     ]
 
     run_check_for_each_path(
