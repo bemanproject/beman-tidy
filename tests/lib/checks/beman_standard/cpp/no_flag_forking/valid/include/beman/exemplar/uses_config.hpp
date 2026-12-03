@@ -34,4 +34,14 @@ void use_cpp20();
 
 inline constexpr const char* ftm_name = "__cpp_concepts";
 
+#if BEMAN_MY_LIB_USE_CONCEPTS /* replaces __cpp_concepts,
+                                 see config.hpp */
+void use_concepts();
+#endif
+
+// Other predefined macros and operators that merely contain "cpp" are fine.
+#if defined(__has_cpp_attribute) && __has_cpp_attribute(nodiscard)
+void use_nodiscard();
+#endif
+
 #endif

@@ -122,6 +122,8 @@ class CppNoFlagForkingCheck(BatchFileBaseCheck):
     _CONDITIONAL_DIRECTIVE_RE = re.compile(r"^\s*#\s*(?:if|elif|ifdef|ifndef|elifdef|elifndef)\b")
     _FEATURE_TEST_MACRO_RE = re.compile(r"\b__cpp_\w+")
     _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/")
+    # A block comment opened on the directive line and closed on a later line.
+    _UNTERMINATED_BLOCK_COMMENT_RE = re.compile(r"/\*.*$")
     _LINE_COMMENT_RE = re.compile(r"//.*$")
 
     def __init__(self, repo_info, beman_standard_check_config):
@@ -166,6 +168,7 @@ class CppNoFlagForkingCheck(BatchFileBaseCheck):
 
                 directive = outer._BLOCK_COMMENT_RE.sub(" ", directive)
                 directive = outer._LINE_COMMENT_RE.sub("", directive)
+                directive = outer._UNTERMINATED_BLOCK_COMMENT_RE.sub("", directive)
                 match = outer._FEATURE_TEST_MACRO_RE.search(directive)
                 if match:
                     violations.append((start_index + 1, match.group(0)))

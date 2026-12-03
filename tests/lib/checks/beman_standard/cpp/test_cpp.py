@@ -60,29 +60,53 @@ def test__cpp_no_flag_forking__valid(repo_info, beman_standard_check_config):
     check = CppNoFlagForkingCheck(repo_info, beman_standard_check_config)
     assert check.check() is True
 
+    # The config.hpp exemption is per library: another library's config.hpp is not exempt.
+    repo_info["short_name"] = "other_library"
+    check = CppNoFlagForkingCheck(repo_info, beman_standard_check_config)
+    assert check.check() is False
+
 
 @pytest.mark.parametrize(
-    "case",
+    "case, expected_violations",
     [
-        "defined",  # #if defined(__cpp_...) / #elif defined(__cpp_...)
-        "elif_bare",  # #elif __cpp_...
-        "ifdef",  # #ifdef __cpp_...
-        "ifndef",  # #ifndef __cpp_...
-        "compound",  # #if __cplusplus >= ... && __cpp_... // comment
-        "continuation",  # __cpp_... on a continuation line
-        "indented",  # indented directive with space after '#'
-        "detail_config",  # nested config.hpp is not exempt
-        "example",  # examples/ are not exempt
+        # #if defined(__cpp_...), #elif defined(__cpp_...), #if __cpp_... >= N: all reported
+        (
+            "defined",
+            [
+                (6, "__cpp_explicit_this_parameter"),
+                (8, "__cpp_concepts"),
+                (11, "__cpp_lib_format"),
+            ],
+        ),
+        ("elif_bare", [(8, "__cpp_concepts")]),  # #elif __cpp_...
+        ("ifdef", [(3, "__cpp_lib_execution")]),  # #ifdef __cpp_...
+        ("ifndef", [(3, "__cpp_lib_jthread")]),  # #ifndef __cpp_...
+        ("elifdef", [(5, "__cpp_lib_ranges")]),  # #elifdef __cpp_... (C++23)
+        ("compound", [(3, "__cpp_lib_ranges")]),  # #if __cplusplus >= N && __cpp_... // comment
+        ("continuation", [(3, "__cpp_lib_ranges")]),  # __cpp_... on a continuation line
+        ("indented", [(4, "__cpp_concepts")]),  # indented directive with space after '#'
+        ("detail_config", [(4, "__cpp_lib_three_way_comparison")]),  # nested config.hpp
+        ("example", [(3, "__cpp_lib_print")]),  # examples/ are in scope
     ],
 )
-def test__cpp_no_flag_forking__invalid(repo_info, beman_standard_check_config, case):
+def test__cpp_no_flag_forking__invalid(
+    repo_info, beman_standard_check_config, case, expected_violations
+):
     """
-    Test that each way of using a __cpp_* feature test macro in a preprocessor conditional fails.
+    Test that each way of using a __cpp_* feature test macro in a preprocessor conditional fails,
+    and that every offending directive is reported with its line number.
     """
-    repo_info["top_level"] = no_flag_forking_invalid_prefix / case
+    case_prefix = no_flag_forking_invalid_prefix / case
+    repo_info["top_level"] = case_prefix
 
     check = CppNoFlagForkingCheck(repo_info, beman_standard_check_config)
     assert check.check() is False
+
+    (relative_path,) = [p.relative_to(case_prefix) for p in case_prefix.rglob("*") if p.is_file()]
+    file_check = CppNoFlagForkingCheck.CppNoFlagForkingCheckImpl(
+        repo_info, beman_standard_check_config, relative_path
+    )
+    assert file_check._find_violations() == expected_violations
 
 
 @pytest.mark.skip(reason="not implemented")
