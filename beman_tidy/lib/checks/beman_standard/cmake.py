@@ -373,29 +373,86 @@ class CMakeTargetNamesCheck(CMakeBaseCheck):
 
 @register_beman_standard_check("cmake.config")
 class CMakeConfigCheck(CMakeBaseCheck):
-    def __init__(self, repo_info, beman_standard_check_config):
-        super().__init__(repo_info, beman_standard_check_config)
+    """
+    [cmake.config]: At install time, a <library_name>-config.cmake must be created
+    which exports a beman::<short_name> target.
+
+    Accepted forms in the root CMakeLists.txt:
+    - beman_install_library(<library_name> TARGETS ... <library_name> ...) with no
+      NAMESPACE other than beman::. The helper exports each beman.<x> target as
+      beman::<x>, so <library_name> must be one of the TARGETS.
+    - A hand-written config package: install(TARGETS <library_name> ... EXPORT <set>),
+      EXPORT_NAME <short_name> on <library_name>, install(EXPORT <set> ... NAMESPACE beman::)
+      and install(FILES ... <library_name>-config.cmake ...).
+
+    Variables from project() and set() are resolved on a best-effort basis.
+    """
 
     _VARIABLE_REFERENCE = re.compile(r"\$\{([A-Za-z0-9_.+-]+)\}")
     _MAX_RESOLVE_DEPTH = 10
+    _BEMAN_NAMESPACE = "beman::"
+    _BEMAN_INSTALL_LIBRARY_KEYWORDS = {
+        "TARGETS",
+        "DEPENDENCIES",
+        "NAMESPACE",
+        "EXPORT_NAME",
+        "DESTINATION",
+    }
+    # Keywords that end the target list of install(TARGETS ...).
+    _INSTALL_TARGETS_KEYWORDS = {
+        "EXPORT",
+        "RUNTIME_DEPENDENCIES",
+        "RUNTIME_DEPENDENCY_SET",
+        "ARCHIVE",
+        "LIBRARY",
+        "RUNTIME",
+        "OBJECTS",
+        "FRAMEWORK",
+        "BUNDLE",
+        "PRIVATE_HEADER",
+        "PUBLIC_HEADER",
+        "RESOURCE",
+        "FILE_SET",
+        "CXX_MODULES_BMI",
+        "INCLUDES",
+        "DESTINATION",
+        "PERMISSIONS",
+        "CONFIGURATIONS",
+        "COMPONENT",
+        "NAMELINK_COMPONENT",
+        "OPTIONAL",
+        "EXCLUDE_FROM_ALL",
+        "NAMELINK_ONLY",
+        "NAMELINK_SKIP",
+    }
+
+    def __init__(self, repo_info, beman_standard_check_config):
+        super().__init__(repo_info, beman_standard_check_config)
 
     def check(self):
         commands = [
             item for item in self.get_cmake_parse_raw() if isinstance(item, Command)
         ]
         variables = self._collect_variables(commands)
+        resolved_commands = [
+            (command.identifier.lower(), self._resolve_args(command, variables))
+            for command in commands
+        ]
 
-        if self._calls_beman_install_library(commands, variables):
+        if self._calls_beman_install_library(resolved_commands):
             return True
 
-        if self._installs_config_package(commands, variables):
+        if self._installs_config_package(resolved_commands):
             return True
 
         self.log(
-            f"Missing install of '{self.library_name}-config.cmake' in root CMakeLists.txt. "
-            f"Expected a beman_install_library() call for '{self.library_name}', or an "
-            f"install(EXPORT ... NAMESPACE beman::) together with an install(FILES ...) of "
-            f"'{self.library_name}-config.cmake'. "
+            f"Missing install of '{self.library_name}-config.cmake' exporting '{self.library_alias}' "
+            "in the root CMakeLists.txt. "
+            f"Expected beman_install_library({self.library_name} TARGETS {self.library_name} ...) "
+            f"without a NAMESPACE other than '{self._BEMAN_NAMESPACE}', or a hand-written config package: "
+            f"install(TARGETS {self.library_name} ... EXPORT <set>), EXPORT_NAME '{self.short_name}' on "
+            f"'{self.library_name}', install(EXPORT <set> ... NAMESPACE {self._BEMAN_NAMESPACE}) and "
+            f"install(FILES ... {self.library_name}-config.cmake). "
             "Please update the CMakeLists.txt file according to the Beman Standard. "
             "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakeconfig for more information."
         )
@@ -403,23 +460,33 @@ class CMakeConfigCheck(CMakeBaseCheck):
 
     def fix(self):
         self.log(
-            "Please update the CMakeLists.txt file so that it calls beman_install_library() with the library name. "
+            "beman-tidy cannot automatically fix cmake.config. "
+            f"Please update the root CMakeLists.txt file so that it calls "
+            f"beman_install_library({self.library_name} TARGETS {self.library_name}). "
             "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakeconfig for more information."
         )
         return False
 
     def _collect_variables(self, commands):
         """
-        Collect a best-effort map of variables from project() and single-value set()
-        calls, so that arguments such as ${PROJECT_NAME} can be resolved.
+        Collect a best-effort map of variables from project() and set() calls,
+        so that arguments such as ${PROJECT_NAME} can be resolved.
+        List values are stored ';'-separated, as CMake does.
         """
         variables = {}
         for command in commands:
             identifier = command.identifier.lower()
-            if identifier == "project" and command.args:
-                variables["PROJECT_NAME"] = command.args[0].value
-            elif identifier == "set" and len(command.args) == 2:
-                variables[command.args[0].value] = command.args[1].value
+            values = [arg.value for arg in command.args]
+            if identifier == "project" and values:
+                variables["PROJECT_NAME"] = values[0]
+            elif identifier == "set" and len(values) >= 2:
+                if "CACHE" in values[1:]:
+                    value = values[1 : values.index("CACHE", 1)]
+                elif values[-1] == "PARENT_SCOPE":
+                    value = values[1:-1]
+                else:
+                    value = values[1:]
+                variables[values[0]] = ";".join(value)
         return variables
 
     def _resolve(self, value, variables):
@@ -432,39 +499,96 @@ class CMakeConfigCheck(CMakeBaseCheck):
             value = resolved
         return value
 
-    def _calls_beman_install_library(self, commands, variables):
-        for command in commands:
-            if command.identifier.lower() != "beman_install_library":
+    def _resolve_args(self, command, variables):
+        """Resolve variables in all arguments and expand ';'-separated lists."""
+        args = []
+        for arg in command.args:
+            args.extend(
+                item for item in self._resolve(arg.value, variables).split(";") if item
+            )
+        return args
+
+    @staticmethod
+    def _keyword_values(args, keywords):
+        """Group the arguments that follow each keyword, e.g. {"TARGETS": [...]}."""
+        values = {}
+        current = None
+        for arg in args:
+            if arg in keywords:
+                current = arg
+                values.setdefault(current, [])
+            elif current is not None:
+                values[current].append(arg)
+        return values
+
+    def _calls_beman_install_library(self, resolved_commands):
+        for identifier, args in resolved_commands:
+            if identifier != "beman_install_library" or not args:
                 continue
-            if not command.args:
+            if args[0] != self.library_name:
                 continue
-            if self._resolve(command.args[0].value, variables) == self.library_name:
-                return True
+
+            values = self._keyword_values(args[1:], self._BEMAN_INSTALL_LIBRARY_KEYWORDS)
+            if self.library_name not in values.get("TARGETS", []):
+                continue
+            if values.get("NAMESPACE", [self._BEMAN_NAMESPACE]) != [self._BEMAN_NAMESPACE]:
+                continue
+            return True
         return False
 
-    def _installs_config_package(self, commands, variables):
-        """
-        Detect a hand-written config package: install(EXPORT ... NAMESPACE beman::)
-        plus install(FILES ...) of <library_name>-config.cmake.
-        """
+    def _installs_config_package(self, resolved_commands):
         config_file_name = f"{self.library_name}-config.cmake"
-        exports_beman_namespace = False
+        export_sets = set()
+        namespaced_export_sets = set()
+        has_export_name = False
         installs_config_file = False
 
-        for command in commands:
-            if command.identifier.lower() != "install" or not command.args:
-                continue
-            args = [self._resolve(arg.value, variables) for arg in command.args]
-            mode = args[0].upper()
-            if mode == "EXPORT":
-                for keyword, value in zip(args, args[1:]):
-                    if keyword.upper() == "NAMESPACE" and value == "beman::":
-                        exports_beman_namespace = True
-            elif mode == "FILES":
-                if any(arg.split("/")[-1] == config_file_name for arg in args[1:]):
-                    installs_config_file = True
+        for identifier, args in resolved_commands:
+            if identifier == "install" and args:
+                mode = args[0]
+                if mode == "TARGETS":
+                    targets = []
+                    for arg in args[1:]:
+                        if arg in self._INSTALL_TARGETS_KEYWORDS:
+                            break
+                        targets.append(arg)
+                    if self.library_name in targets and "EXPORT" in args:
+                        export_index = args.index("EXPORT")
+                        if export_index + 1 < len(args):
+                            export_sets.add(args[export_index + 1])
+                elif mode == "EXPORT" and len(args) >= 2:
+                    for keyword, value in zip(args, args[1:]):
+                        if keyword == "NAMESPACE" and value == self._BEMAN_NAMESPACE:
+                            namespaced_export_sets.add(args[1])
+                elif mode == "FILES":
+                    if any(arg.split("/")[-1] == config_file_name for arg in args[1:]):
+                        installs_config_file = True
+            elif identifier == "set_target_properties":
+                has_export_name |= self._sets_export_name(args, "PROPERTIES")
+            elif identifier == "set_property" and args[:1] == ["TARGET"]:
+                has_export_name |= self._sets_export_name(args[1:], "PROPERTY")
 
-        return exports_beman_namespace and installs_config_file
+        return (
+            bool(export_sets & namespaced_export_sets)
+            and has_export_name
+            and installs_config_file
+        )
+
+    def _sets_export_name(self, args, properties_keyword):
+        """
+        Match set_target_properties(<targets> PROPERTIES ... EXPORT_NAME <short_name> ...)
+        and set_property(TARGET <targets> PROPERTY EXPORT_NAME <short_name>).
+        """
+        if properties_keyword not in args:
+            return False
+        index = args.index(properties_keyword)
+        targets, properties = args[:index], args[index + 1 :]
+        if self.library_name not in targets:
+            return False
+        return any(
+            key == "EXPORT_NAME" and value == self.short_name
+            for key, value in zip(properties, properties[1:])
+        )
 
 
 # TODO cmake.passive_targets

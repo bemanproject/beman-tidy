@@ -19,7 +19,9 @@ add_subdirectory(include/beman/exemplar)
 # Hand-written config package instead of beman_install_library().
 include(GNUInstallDirs)
 
-install(TARGETS beman.exemplar EXPORT beman.exemplar-targets)
+set_target_properties(beman.exemplar PROPERTIES EXPORT_NAME exemplar)
+
+install(TARGETS beman.exemplar COMPONENT beman.exemplar EXPORT beman.exemplar-targets)
 
 option(BEMAN_EXEMPLAR_INSTALL_CONFIG_FILE_PACKAGE "Install the config file package" ON)
 if(BEMAN_EXEMPLAR_INSTALL_CONFIG_FILE_PACKAGE)

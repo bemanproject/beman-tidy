@@ -378,6 +378,10 @@ def test__cmake_config__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/valid-config-v2.txt"),
         # Hand-written config package: install(EXPORT ... NAMESPACE beman::) + config file
         Path(f"{valid_prefix}/valid-config-v3.txt"),
+        # Hand-written config package: set_property() EXPORT_NAME, generated config file
+        Path(f"{valid_prefix}/valid-config-v4.txt"),
+        # Upper-case command, TARGETS from a list variable, explicit NAMESPACE beman::
+        Path(f"{valid_prefix}/valid-config-v5.txt"),
     ]
 
     run_check_for_each_path(
@@ -402,6 +406,16 @@ def test__cmake_config__invalid(repo_info, beman_standard_check_config):
         Path(f"{invalid_prefix}/invalid-config-v3.txt"),
         # install(EXPORT ... NAMESPACE beman::) without installing the config file
         Path(f"{invalid_prefix}/invalid-config-v4.txt"),
+        # beman_install_library() without the library target in TARGETS
+        Path(f"{invalid_prefix}/invalid-config-v5.txt"),
+        # beman_install_library() with a NAMESPACE other than beman::
+        Path(f"{invalid_prefix}/invalid-config-v6.txt"),
+        # Hand-written config package without EXPORT_NAME <short_name>
+        Path(f"{invalid_prefix}/invalid-config-v7.txt"),
+        # Hand-written config package: beman:: namespace on a different export set
+        Path(f"{invalid_prefix}/invalid-config-v8.txt"),
+        # beman_install_library() with an unresolvable package name
+        Path(f"{invalid_prefix}/invalid-config-v9.txt"),
     ]
 
     run_check_for_each_path(
