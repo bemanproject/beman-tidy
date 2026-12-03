@@ -471,6 +471,7 @@ class CMakeSkipExamplesCheck(CMakeBaseCheck):
 # TODO cmake.avoid_passthroughs
 
 
+# TODO: extend check to recurse into subdirectories for full coverage
 @register_beman_standard_check("cmake.implicit_defaults")
 class CMakeImplicitDefaultsCheck(CMakeBaseCheck):
     """
@@ -492,8 +493,6 @@ class CMakeImplicitDefaultsCheck(CMakeBaseCheck):
         "PUBLIC_HEADER": _INCLUDEDIR,
         "PRIVATE_HEADER": _INCLUDEDIR,
         "FILE_SET HEADERS": _INCLUDEDIR,
-        # A DESTINATION given before any artifact kind applies to all of them.
-        None: _BINDIR | _LIBDIR | _INCLUDEDIR,
     }
 
     # Keywords that start a new artifact kind section in install(TARGETS ...).
@@ -514,51 +513,147 @@ class CMakeImplicitDefaultsCheck(CMakeBaseCheck):
         }
     )
 
+    # Other install(TARGETS ...) keywords; they end the list of target names.
+    _OPTION_KEYWORDS = frozenset(
+        {
+            "EXPORT",
+            "DESTINATION",
+            "COMPONENT",
+            "PERMISSIONS",
+            "CONFIGURATIONS",
+            "OPTIONAL",
+            "EXCLUDE_FROM_ALL",
+            "NAMELINK_ONLY",
+            "NAMELINK_SKIP",
+            "NAMELINK_COMPONENT",
+            "RUNTIME_DEPENDENCIES",
+            "RUNTIME_DEPENDENCY_SET",
+        }
+    )
+
+    # Sections that may be dropped entirely once their DESTINATION is removed.
+    _DROPPABLE_KINDS = frozenset(
+        {"RUNTIME", "LIBRARY", "ARCHIVE", "PUBLIC_HEADER", "PRIVATE_HEADER"}
+    )
+
     def __init__(self, repo_info, beman_standard_check_config):
         super().__init__(repo_info, beman_standard_check_config)
 
     @staticmethod
     def _normalize_destination(destination):
-        return destination.strip().strip('"').rstrip("/")
+        return destination.strip().rstrip("/")
 
-    def _find_default_destinations(self, args):
+    @staticmethod
+    def _code_args(command):
+        return [arg for arg in command.args if arg.kind != "COMMENT"]
+
+    def _target_kinds(self, commands):
         """
-        Returns (artifact kind, destination) pairs from one install(TARGETS ...)
-        argument list where the destination equals CMake's default.
+        Maps target names defined in this file to "library" or "executable".
         """
+        kinds = {}
+        for command in commands:
+            args = self._code_args(command)
+            if not args:
+                continue
+            identifier = command.identifier.lower()
+            if identifier == "add_library":
+                if len(args) < 2 or args[1].value not in ("ALIAS", "IMPORTED"):
+                    kinds[args[0].value] = "library"
+            elif identifier == "add_executable":
+                if len(args) < 2 or args[1].value not in ("ALIAS", "IMPORTED"):
+                    kinds[args[0].value] = "executable"
+        return kinds
+
+    def _top_level_defaults(self, args, target_kinds):
+        """
+        A DESTINATION given before any artifact kind applies to every artifact,
+        so it only restates a default when all targets share that default.
+        Unknown targets (e.g. defined elsewhere or via variables) may be either.
+        """
+        names = []
+        for arg in args[1:]:
+            if arg.value in self._ARTIFACT_KINDS or arg.value in self._OPTION_KEYWORDS:
+                break
+            names.append(arg.value)
+        kinds = {target_kinds.get(name) for name in names}
+        if kinds == {"library"}:
+            return self._LIBDIR
+        if kinds == {"executable"}:
+            return self._BINDIR
+        if kinds == {None}:
+            return self._LIBDIR | self._BINDIR
+        return frozenset()
+
+    def _find_default_destinations(self, command, target_kinds):
+        """
+        For one install(TARGETS ...) command, returns:
+        - (kind, DESTINATION token, value token) for each DESTINATION that
+          equals CMake's default for its artifact kind;
+        - [kind keyword token, kind, tokens] for each artifact kind section.
+        """
+        args = self._code_args(command)
+        if not args or args[0].value != "TARGETS":
+            return [], []
+
+        top_level = self._top_level_defaults(args, target_kinds)
         found = []
+        sections = []  # [kind keyword token, [tokens in the section]]
         kind = None
         index = 0
         while index < len(args):
             arg = args[index]
-            if arg in self._ARTIFACT_KINDS:
-                kind = arg
-                if arg == "FILE_SET" and index + 1 < len(args):
+            if arg.value in self._ARTIFACT_KINDS:
+                kind = arg.value
+                keyword = arg
+                if arg.value == "FILE_SET" and index + 1 < len(args):
                     # Only the conventional HEADERS set has a known type here.
                     index += 1
-                    kind = f"FILE_SET {args[index]}"
-            elif arg == "DESTINATION" and index + 1 < len(args):
+                    kind = f"FILE_SET {args[index].value}"
+                sections.append([keyword, kind, []])
+            elif arg.value == "DESTINATION" and index + 1 < len(args):
+                value = args[index + 1]
+                defaults = (
+                    self._DEFAULT_DESTINATIONS.get(kind, frozenset())
+                    if kind
+                    else top_level
+                )
+                if self._normalize_destination(value.value) in defaults:
+                    found.append((kind or "TARGETS", arg, value))
+                if sections:
+                    sections[-1][2].extend([arg, value])
                 index += 1
-                destination = self._normalize_destination(args[index])
-                if destination in self._DEFAULT_DESTINATIONS.get(kind, ()):
-                    found.append((kind or "TARGETS", destination))
+            elif sections:
+                sections[-1][2].append(arg)
             index += 1
-        return found
+        return found, sections
+
+    def _scan(self):
+        commands = [
+            command
+            for command in self.get_cmake_parse_raw(skip_comments=False)
+            if isinstance(command, Command)
+        ]
+        target_kinds = self._target_kinds(commands)
+        results = []
+        for command in commands:
+            if command.identifier.lower() != "install":
+                continue
+            found, sections = self._find_default_destinations(command, target_kinds)
+            if found:
+                results.append((command, found, sections))
+        return results
 
     def check(self):
-        found = []
-        for command in self.get_cmake_parse_raw():
-            if getattr(command, "identifier", "").lower() != "install":
-                continue
-            args = [arg.value for arg in command.args]
-            if not args or args[0] != "TARGETS":
-                continue
-            found.extend(self._find_default_destinations(args))
-
-        if found:
-            details = ", ".join(f"{kind} DESTINATION {dest}" for kind, dest in found)
+        results = self._scan()
+        if results:
+            details = ", ".join(
+                f"{kind} DESTINATION {value.value} (line {value.line})"
+                for _, found, _ in results
+                for kind, _, value in found
+            )
             self.log(
-                f"install(TARGETS ...) restates CMake's default destination ({details}). "
+                f"install(TARGETS ...) restates CMake's default destination: {details}. "
                 "Please omit DESTINATION where the CMake default is intended. "
                 "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakeimplicit_defaults for more information."
             )
@@ -566,10 +661,60 @@ class CMakeImplicitDefaultsCheck(CMakeBaseCheck):
 
         return True
 
+    @staticmethod
+    def _removal_start(content, start, lower_bound):
+        """
+        Extends a removal backwards over the whitespace before a token, but
+        never past the end of the previous token or a line ending in a comment.
+        """
+        index = start
+        while index > lower_bound and content[index - 1] in " \t\r\n":
+            index -= 1
+        return index
+
     def fix(self):
-        self.log(
-            "Please remove DESTINATION arguments from install(TARGETS ...) that restate "
-            "CMake's default destination. "
-            "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakeimplicit_defaults for more information."
-        )
-        return False
+        content = self.read()
+        removals = []
+        for command, found, sections in self._scan():
+            all_args = command.args
+            removed = set()
+            for _, destination, value in found:
+                removed.update({id(destination), id(value)})
+
+            for keyword, kind, tokens in sections:
+                if (
+                    kind in self._DROPPABLE_KINDS
+                    and tokens
+                    and all(id(token) in removed for token in tokens)
+                ):
+                    removed.add(id(keyword))
+
+            # Merge runs of adjacent removed tokens into one span each.
+            run = None
+            for position, token in enumerate(all_args):
+                if id(token) in removed:
+                    if run is None:
+                        previous = all_args[position - 1] if position else None
+                        if previous is not None and previous.kind == "COMMENT":
+                            # Keep the newline that terminates the comment.
+                            lower = content.rfind("\n", 0, token.span.start) + 1
+                        elif previous is not None:
+                            lower = previous.span.stop
+                        else:
+                            lower = token.span.start
+                        run = [self._removal_start(content, token.span.start, lower), token.span.stop]
+                    else:
+                        run[1] = token.span.stop
+                elif run is not None:
+                    removals.append(tuple(run))
+                    run = None
+            if run is not None:
+                removals.append(tuple(run))
+
+        if not removals:
+            return True
+
+        for start, stop in sorted(removals, reverse=True):
+            content = content[:start] + content[stop:]
+        self.write(content)
+        return True
