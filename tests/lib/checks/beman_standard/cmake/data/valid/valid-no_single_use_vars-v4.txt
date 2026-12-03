@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+cmake_minimum_required(VERSION 3.30...4.3)
+
+project(
+    beman.exemplar
+    DESCRIPTION "A Beman Library Exemplar"
+    LANGUAGES CXX
+    VERSION 0.1.0
+)
+
+add_library(beman.exemplar INTERFACE)
+add_library(beman::exemplar ALIAS beman.exemplar)
+
+# Variables modified by list(APPEND) or read by foreach(IN LISTS) are used more than once.
+set(HEADERS a.hpp)
+list(APPEND HEADERS b.hpp)
+target_sources(beman.exemplar INTERFACE ${HEADERS})
+set(TEST_NAMES first second)
+foreach(test_name IN LISTS TEST_NAMES)
+    message(STATUS "test: ${test_name}")
+endforeach()
+message(STATUS "tests: ${TEST_NAMES}")

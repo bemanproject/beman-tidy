@@ -3,7 +3,6 @@
 
 from abc import ABC
 from collections.abc import Iterable
-
 import re
 
 import cmake_parser
@@ -481,7 +480,20 @@ class CMakeNoSingleUseVarsCheck(CMakeBaseCheck):
 
     @classmethod
     def _is_implicitly_consumed(cls, var_name):
-        return var_name.startswith("CMAKE_") or var_name in cls._IMPLICITLY_CONSUMED_VARS
+        # CMAKE_* variables configure CMake; ENV{...} reaches child processes.
+        return (
+            var_name.startswith("CMAKE_")
+            or var_name.startswith("ENV{")
+            or var_name in cls._IMPLICITLY_CONSUMED_VARS
+        )
+
+    @staticmethod
+    def _sets_cache_or_parent_scope(args):
+        # CMake keywords are case-sensitive: set(MODE cache) sets MODE to "cache".
+        # Signatures: set(<var> <value>... CACHE <type> <docstring> [FORCE])
+        # and set(<var> <value>... PARENT_SCOPE).
+        values = [arg.value for arg in args[1:]]
+        return "CACHE" in values or (values and values[-1] == "PARENT_SCOPE")
 
     @staticmethod
     def _count_references(commands, var_name):
@@ -509,8 +521,7 @@ class CMakeNoSingleUseVarsCheck(CMakeBaseCheck):
         for command in commands:
             if command.identifier.lower() != "set" or len(command.args) < 2:
                 continue
-            upper_args = {arg.value.upper() for arg in command.args}
-            if "CACHE" in upper_args or "PARENT_SCOPE" in upper_args:
+            if self._sets_cache_or_parent_scope(command.args):
                 continue
             var_name = command.args[0].value
             set_counts[var_name] = set_counts.get(var_name, 0) + 1

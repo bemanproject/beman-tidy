@@ -378,6 +378,10 @@ def test__cmake_no_single_use_vars__valid(repo_info, beman_standard_check_config
         Path(f"{valid_prefix}/valid-no_single_use_vars-v2.txt"),
         # Variable assigned on several branches
         Path(f"{valid_prefix}/valid-no_single_use_vars-v3.txt"),
+        # Variables used by list(APPEND) and foreach(IN LISTS)
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v4.txt"),
+        # CACHE and ENV{} variables
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v5.txt"),
     ]
 
     run_check_for_each_path(
@@ -402,6 +406,8 @@ def test__cmake_no_single_use_vars__invalid(repo_info, beman_standard_check_conf
         Path(f"{invalid_prefix}/invalid-no_single_use_vars-v3.txt"),
         # Second reference only inside a comment
         Path(f"{invalid_prefix}/invalid-no_single_use_vars-v4.txt"),
+        # Lower-case "cache" is a value, not the CACHE keyword
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v5.txt"),
     ]
 
     run_check_for_each_path(
