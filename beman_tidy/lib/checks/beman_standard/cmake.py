@@ -11,9 +11,12 @@ from beman_tidy.lib.utils.cmake import (
     cmake_build_skip_subdir_option_pattern,
     cmake_has_unguarded_subdirectory,
 )
+from beman_tidy.lib.utils.file import get_cmakelists_files
+from beman_tidy.lib.utils.string import normalize_path_for_display
 
 from ..system.registry import register_beman_standard_check
 from ..base.file_base_check import FileBaseCheck
+from ...utils.config import get_ignore_matcher
 
 # [cmake.*] checks category.
 # All checks in this file extend the CMakeBaseCheck class.
@@ -468,6 +471,7 @@ class CMakeSkipExamplesCheck(CMakeBaseCheck):
         return False
 
 
+# Commands allowed in a root CMakeLists.txt that only forwards to one subdirectory.
 _PASSTHROUGH_ALLOWED_COMMANDS = frozenset({
     "cmake_minimum_required",
     "project",
@@ -475,54 +479,94 @@ _PASSTHROUGH_ALLOWED_COMMANDS = frozenset({
     "include",
 })
 
-_PASSTHROUGH_FORBIDDEN_COMMANDS = frozenset({
-    "add_library",
-    "beman_install_library",
-})
+# Root add_subdirectory() targets that only lead to another passthrough level.
+_SHALLOW_ROOT_SUBDIRECTORIES = frozenset({"src", "beman"})
+
+
+def _commands(ast):
+    """Return the Command nodes of a raw CMake AST."""
+    return [item for item in ast if isinstance(item, Command)]
+
+
+def _identifier(command):
+    """CMake command names are case-insensitive."""
+    return command.identifier.lower()
+
+
+def _subdirectory(command):
+    """Return the normalized first argument of add_subdirectory(), e.g. './src/' -> 'src'."""
+    if not command.args:
+        return ""
+    subdir = command.args[0].value.strip('"').strip()
+    while subdir.startswith("./"):
+        subdir = subdir[2:]
+    return subdir.rstrip("/")
 
 
 @register_beman_standard_check("cmake.avoid_passthroughs")
 class CMakeAvoidPassthroughsCheck(CMakeBaseCheck):
+    """
+    [cmake.avoid_passthroughs]
+    Recommendation: Avoid CMakeLists.txt files consisting of a single add_subdirectory call.
+
+    Checks:
+    - The root CMakeLists.txt does not call add_subdirectory(src) or add_subdirectory(beman).
+    - The root CMakeLists.txt is not only boilerplate plus one shallow add_subdirectory().
+    - No other CMakeLists.txt in the repository consists of a single add_subdirectory() call.
+    """
+
     def __init__(self, repo_info, beman_standard_check_config):
         super().__init__(repo_info, beman_standard_check_config)
 
-    def _has_shallow_root_add_subdirectory(self, ast):
-        for item in ast:
-            if not hasattr(item, "identifier") or item.identifier != "add_subdirectory":
+    def _has_shallow_root_add_subdirectory(self, commands):
+        return any(
+            _identifier(command) == "add_subdirectory"
+            and _subdirectory(command) in _SHALLOW_ROOT_SUBDIRECTORIES
+            for command in commands
+        )
+
+    def _is_passthrough_only(self, commands):
+        identifiers = [_identifier(command) for command in commands]
+        if any(identifier not in _PASSTHROUGH_ALLOWED_COMMANDS for identifier in identifiers):
+            return False
+
+        subdirectories = [
+            _subdirectory(command)
+            for command in commands
+            if _identifier(command) == "add_subdirectory"
+        ]
+        return len(subdirectories) == 1 and "/" not in subdirectories[0]
+
+    @staticmethod
+    def _is_single_add_subdirectory(commands):
+        return len(commands) == 1 and _identifier(commands[0]) == "add_subdirectory"
+
+    def _get_passthrough_subdirectory_files(self):
+        """
+        Return the non-root CMakeLists.txt files that consist of a single add_subdirectory() call.
+        Only runs when checking the repository's own root CMakeLists.txt.
+        """
+        root_cmakelists = self.repo_path / "CMakeLists.txt"
+        if self.path != root_cmakelists:
+            return []
+
+        passthrough_files = []
+        ignores = get_ignore_matcher(self.repo_info)
+        for relative_path in get_cmakelists_files(self.repo_path, ignores=ignores):
+            path = self.repo_path / relative_path
+            if path == root_cmakelists:
                 continue
-            if not item.args:
-                continue
-            arg = item.args[0].value.strip('"')
-            if arg in ("src", "beman"):
-                return True
-        return False
 
-    def _is_passthrough_only(self, ast):
-        add_subdirectory_count = 0
-        has_shallow_add_subdirectory = False
+            ast = cmake_parser.parser.parse_raw(path.read_text(), skip_comments=True)
+            if self._is_single_add_subdirectory(_commands(ast)):
+                passthrough_files.append(path)
 
-        for item in ast:
-            if not hasattr(item, "identifier"):
-                continue
-
-            identifier = item.identifier
-            if identifier in _PASSTHROUGH_FORBIDDEN_COMMANDS:
-                return False
-            if identifier not in _PASSTHROUGH_ALLOWED_COMMANDS:
-                return False
-            if identifier != "add_subdirectory":
-                continue
-
-            add_subdirectory_count += 1
-            if item.args and "/" not in item.args[0].value:
-                has_shallow_add_subdirectory = True
-
-        return add_subdirectory_count == 1 and has_shallow_add_subdirectory
+        return passthrough_files
 
     def check(self):
-        ast = list(self.get_cmake_parse_raw())
+        commands = _commands(self.get_cmake_parse_raw())
 
-        if self._has_shallow_root_add_subdirectory(ast):
+        if self._has_shallow_root_add_subdirectory(commands):
             self.log(
                 "Root CMakeLists.txt uses a shallow add_subdirectory passthrough "
                 "(e.g. add_subdirectory(src) or add_subdirectory(beman)). "
@@ -533,7 +577,7 @@ class CMakeAvoidPassthroughsCheck(CMakeBaseCheck):
             )
             return False
 
-        if self._is_passthrough_only(ast):
+        if self._is_passthrough_only(commands):
             self.log(
                 "CMakeLists.txt consists only of boilerplate commands and a single "
                 "shallow add_subdirectory passthrough. "
@@ -544,7 +588,17 @@ class CMakeAvoidPassthroughsCheck(CMakeBaseCheck):
             )
             return False
 
-        return True
+        passthrough_files = self._get_passthrough_subdirectory_files()
+        for path in passthrough_files:
+            display_path = normalize_path_for_display(path, self.repo_path)
+            self.log(
+                f"{display_path} consists of a single add_subdirectory() call. "
+                "Call add_subdirectory() with the full path from the parent CMakeLists.txt instead. "
+                "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakeavoid_passthroughs "
+                "for more information."
+            )
+
+        return not passthrough_files
 
     def fix(self):
         self.log(

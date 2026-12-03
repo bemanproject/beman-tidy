@@ -384,6 +384,15 @@ def test__cmake_avoid_passthroughs__valid(repo_info, beman_standard_check_config
         beman_standard_check_config,
     )
 
+    # Repository whose only passthrough CMakeLists.txt (third_party/dep/) is under ignored_paths
+    run_check_for_each_path(
+        True,
+        [Path(f"{valid_prefix}/valid-avoid_passthroughs-repo-v1/")],
+        CMakeAvoidPassthroughsCheck,
+        dict(repo_info, config={"ignored_paths": ["third_party/"]}),
+        beman_standard_check_config,
+    )
+
 
 def test__cmake_avoid_passthroughs__invalid(repo_info, beman_standard_check_config):
     """
@@ -398,6 +407,14 @@ def test__cmake_avoid_passthroughs__invalid(repo_info, beman_standard_check_conf
         Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v3.txt"),
         # Root CMakeLists.txt with quoted add_subdirectory("src")
         Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v4.txt"),
+        # Upper-case commands: CMake command names are case-insensitive
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v5.txt"),
+        # Root CMakeLists.txt with add_subdirectory(./src/)
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v6.txt"),
+        # Repository with src/beman/CMakeLists.txt containing only add_subdirectory(exemplar)
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-repo-v1/"),
+        # Repository with tests/CMakeLists.txt containing only ADD_SUBDIRECTORY(beman/exemplar)
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-repo-v2/"),
     ]
 
     run_check_for_each_path(
