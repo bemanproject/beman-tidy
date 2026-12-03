@@ -370,8 +370,14 @@ def test__cmake_passive_targets__valid(repo_info, beman_standard_check_config):
     Test that valid CMake files pass the cmake.passive_targets check.
     """
     valid_cmake_paths = [
+        # CMakeLists.txt from beman.exemplar
         Path(f"{valid_prefix}/CMakeLists-v1.txt"),
-        Path(f"{valid_prefix}/passive_targets-v1.txt"),
+        # target_compile_definitions with PRIVATE visibility only
+        Path(f"{valid_prefix}/valid-passive_targets-v1.txt"),
+        # commented-out calls, a look-alike helper, a PRIVATE value with parentheses
+        Path(f"{valid_prefix}/valid-passive_targets-v2.txt"),
+        # repository scan: violations under the ignored build/ directory are skipped
+        Path(f"{valid_prefix}/repo-passive_targets-v1"),
     ]
 
     run_check_for_each_path(
@@ -390,8 +396,18 @@ def test__cmake_passive_targets__invalid(
     Test that invalid CMake files fail the cmake.passive_targets check.
     """
     invalid_cmake_paths = [
+        # target_compile_features
         Path(f"{invalid_prefix}/invalid-passive_targets-v1.txt"),
+        # target_compile_definitions with PUBLIC visibility
         Path(f"{invalid_prefix}/invalid-passive_targets-v2.txt"),
+        # upper-case TARGET_COMPILE_FEATURES inside if()
+        Path(f"{invalid_prefix}/invalid-passive_targets-v3.txt"),
+        # INTERFACE after a PRIVATE value with parentheses
+        Path(f"{invalid_prefix}/invalid-passive_targets-v4.txt"),
+        # file that cannot be parsed
+        Path(f"{invalid_prefix}/invalid-passive_targets-v5.txt"),
+        # repository scan: violation in a nested tests/CMakeLists.txt
+        Path(f"{invalid_prefix}/repo-passive_targets-v1"),
     ]
 
     run_check_for_each_path(
