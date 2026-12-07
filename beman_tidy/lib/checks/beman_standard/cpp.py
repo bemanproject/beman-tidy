@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import re
-from pathlib import Path
 from beman_tidy.lib.checks.base.base_check import BaseCheck
 from beman_tidy.lib.checks.base.file_base_check import FileBaseCheck, BatchFileBaseCheck
 from beman_tidy.lib.checks.beman_standard.readme import ReadmeBaseCheck
@@ -232,11 +231,8 @@ class CppNoFlagForkingCheck(BatchFileBaseCheck):
     """
     [cpp.no_flag_forking]
     Requirement: C++ preprocessing must produce identical output regardless of compiler flags.
-    Feature test macros such as __cpp_* must not be used directly in preprocessor conditionals.
-
-    The library's own include/beman/<short_name>/config.hpp is exempt: the Beman Standard
-    designates it as the place that wraps config_generated.hpp and provides fallback
-    defaults for users who vendor the include/ directory.
+    Feature test macros such as __cpp_* must not be used directly in preprocessor conditionals,
+    including in config.hpp, whose vendoring fallback must use flag-independent defaults.
     """
 
     # #if, #elif, #ifdef, #ifndef, #elifdef, #elifndef (C++23)
@@ -258,9 +254,6 @@ class CppNoFlagForkingCheck(BatchFileBaseCheck):
                 repo_info, beman_standard_check_config, relative_path, name="cpp.no_flag_forking"
             )
 
-        def _is_config_header(self):
-            return self.relative_path == Path("include") / "beman" / self.short_name / "config.hpp"
-
         def _find_violations(self):
             """
             Returns a list of (line_number, macro) for each conditional directive that uses a
@@ -277,9 +270,6 @@ class CppNoFlagForkingCheck(BatchFileBaseCheck):
             return violations
 
         def check(self):
-            if self._is_config_header():
-                return True
-
             display_path = normalize_path_for_display(self.path, self.repo_path)
             violations = self._find_violations()
             for line_number, macro in violations:

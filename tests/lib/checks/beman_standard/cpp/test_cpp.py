@@ -52,18 +52,13 @@ no_flag_forking_invalid_prefix = no_flag_forking_prefix / "invalid"
 
 def test__cpp_no_flag_forking__valid(repo_info, beman_standard_check_config):
     """
-    Test that headers using config.hpp macros pass, that __cpp_* in comments, strings, tests/
-    and in the library's own include/beman/<library>/config.hpp fallback is not flagged.
+    Test that headers using config.hpp macros pass, and that __cpp_* in comments, strings and
+    tests/ is not flagged.
     """
     repo_info["top_level"] = no_flag_forking_valid_prefix
 
     check = CppNoFlagForkingCheck(repo_info, beman_standard_check_config)
     assert check.check() is True
-
-    # The config.hpp exemption is per library: another library's config.hpp is not exempt.
-    repo_info["short_name"] = "other_library"
-    check = CppNoFlagForkingCheck(repo_info, beman_standard_check_config)
-    assert check.check() is False
 
 
 @pytest.mark.parametrize(
@@ -88,6 +83,7 @@ def test__cpp_no_flag_forking__valid(repo_info, beman_standard_check_config):
         ("comment_before_directive", [(3, "__cpp_concepts")]),  # /* ... */ #if __cpp_...
         ("multiline_comment_in_directive", [(3, "__cpp_lib_ranges")]),  # comment spans lines
         ("indented", [(4, "__cpp_concepts")]),  # indented directive with space after '#'
+        ("library_config", [(10, "__cpp_explicit_this_parameter")]),  # config.hpp fallback
         ("detail_config", [(4, "__cpp_lib_three_way_comparison")]),  # nested config.hpp
         ("example", [(3, "__cpp_lib_print")]),  # examples/ are in scope
     ],
