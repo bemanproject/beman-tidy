@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-import re
 from abc import ABC
 from collections.abc import Iterable
 
@@ -222,99 +221,50 @@ _USE_FIND_PACKAGE_DOC = (
 )
 
 
-# Known exception from repository.disallow_git_submodules: the mpark/wg21
-# paper framework is not a C++ dependency, so it is not fetched via CMake.
-_ALLOWED_SUBMODULE_REPO = "github.com/mpark/wg21"
-_GITMODULES_SECTION = re.compile(r'^\[\s*submodule\s+"(.*)"\s*\]$')
-_GITMODULES_KEY_VALUE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$")
+# ExternalProject_Add options that make it download the external project.
+_EXTERNAL_PROJECT_DOWNLOAD_OPTIONS = {
+    "URL",
+    "GIT_REPOSITORY",
+    "SVN_REPOSITORY",
+    "HG_REPOSITORY",
+    "CVS_REPOSITORY",
+}
 
 
-def _strip_git_config_value(value):
+def _external_project_downloads(command):
     """
-    Return a git config value without its inline comment and quotes.
-    In git config syntax, '#' and ';' start a comment unless they are quoted.
+    Return True if an ExternalProject_Add() call downloads its project, i.e. it
+    has a URL or repository option, or a non-empty DOWNLOAD_COMMAND.
     """
-    result = []
-    in_quotes = False
-    for char in value:
-        if char == '"':
-            in_quotes = not in_quotes
-            continue
-        if char in "#;" and not in_quotes:
-            break
-        result.append(char)
-    return "".join(result).strip()
+    values = [arg.value for arg in command.args]
+    for index, value in enumerate(values):
+        if value in _EXTERNAL_PROJECT_DOWNLOAD_OPTIONS:
+            return True
+        if value == "DOWNLOAD_COMMAND" and index + 1 < len(values) and values[index + 1]:
+            return True
+    return False
 
 
-def _parse_gitmodules_urls(content):
+def _find_dependency_fetch(content):
     """
-    Return one url per [submodule "..."] section of a .gitmodules file, or None
-    for a section without a url. Returns None if the content has no sections.
+    Return the name of the first command in content that fetches a dependency
+    without find_package (FetchContent_Declare, or ExternalProject_Add with a
+    download step), or None.
     """
-    urls = []
-    for raw_line in content.splitlines():
-        line = raw_line.strip()
-        if not line or line[0] in "#;":
-            continue
-        if _GITMODULES_SECTION.match(line):
-            urls.append(None)
-            continue
-        match = _GITMODULES_KEY_VALUE.match(line)
-        if match and urls and match.group(1).lower() == "url":
-            urls[-1] = _strip_git_config_value(match.group(2))
-    return urls if urls else None
-
-
-def _normalize_git_repository(url):
-    """
-    Return '<host>/<owner>/<repo>' for HTTPS, SSH and scp-like git URLs, e.g.
-    'https://github.com/mpark/wg21.git' and 'git@github.com:mpark/wg21.git'.
-    """
-    url = url.strip().lower()
-    url = re.sub(r"^[a-z+]+://", "", url)
-    url = re.sub(r"^[^@/]+@", "", url)
-    url = url.replace(":", "/", 1) if re.match(r"^[^/]+:(?!\d+/)", url) else url
-    url = re.sub(r":\d+/", "/", url, count=1)
-    url = url.rstrip("/")
-    if url.endswith(".git"):
-        url = url[: -len(".git")]
-    return url
-
-
-def _has_fetch_content_declare(content):
     ast = cmake_parser.parser.parse_raw(content, skip_comments=True)
-    return any(
-        hasattr(item, "identifier")
-        and item.identifier.lower() == "fetchcontent_declare"
-        for item in ast
-    )
+    for item in ast:
+        identifier = getattr(item, "identifier", "").lower()
+        if identifier == "fetchcontent_declare":
+            return "FetchContent_Declare"
+        if identifier == "externalproject_add" and _external_project_downloads(item):
+            return "ExternalProject_Add"
+    return None
 
 
 @register_beman_standard_check("cmake.use_find_package")
 class CMakeUseFindPackageCheck(BaseCheck):
     def __init__(self, repo_info, beman_standard_check_config):
         super().__init__(repo_info, beman_standard_check_config)
-
-    def _has_disallowed_submodules(self):
-        gitmodules_path = self.repo_path / ".gitmodules"
-        if not gitmodules_path.is_file():
-            return False
-        try:
-            content = gitmodules_path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            self.log(
-                "Unable to read .gitmodules. "
-                f"See {_USE_FIND_PACKAGE_DOC} for more information."
-            )
-            return True
-        urls = _parse_gitmodules_urls(content)
-        if urls is None:
-            # Non-empty .gitmodules without a parsable section: treat it as a submodule.
-            return len(content.strip()) > 0
-        return any(
-            url is None or _normalize_git_repository(url) != _ALLOWED_SUBMODULE_REPO
-            for url in urls
-        )
 
     def _cmake_files_to_check(self):
         """
@@ -352,14 +302,6 @@ class CMakeUseFindPackageCheck(BaseCheck):
         )
 
     def check(self):
-        if self._has_disallowed_submodules():
-            self.log(
-                "The repository should fetch dependencies via find_package, not git submodules. "
-                "Please replace the git submodules (other than mpark/wg21) with find_package. "
-                f"See {_USE_FIND_PACKAGE_DOC} for more information."
-            )
-            return False
-
         for cmake_file in self._cmake_files_to_check():
             try:
                 content = cmake_file.read_text(encoding="utf-8", errors="replace")
@@ -368,7 +310,7 @@ class CMakeUseFindPackageCheck(BaseCheck):
 
             display_path = normalize_path_for_display(cmake_file, self.repo_path)
             try:
-                uses_fetch_content = _has_fetch_content_declare(content)
+                fetch_command = _find_dependency_fetch(content)
             except cmake_parser.error.CMakeParseError:
                 self.log(
                     f"Unable to parse '{display_path}'; skipping it. "
@@ -376,9 +318,9 @@ class CMakeUseFindPackageCheck(BaseCheck):
                 )
                 continue
 
-            if uses_fetch_content:
+            if fetch_command:
                 self.log(
-                    f"The file '{display_path}' uses FetchContent_Declare to fetch dependencies. "
+                    f"The file '{display_path}' uses {fetch_command} to fetch dependencies. "
                     "Dependencies should be fetched via find_package instead. "
                     f"See {_USE_FIND_PACKAGE_DOC} for more information."
                 )
@@ -388,7 +330,7 @@ class CMakeUseFindPackageCheck(BaseCheck):
 
     def fix(self):
         self.log(
-            "Please fetch dependencies via find_package instead of git submodules or FetchContent. "
+            "Please fetch dependencies via find_package instead of FetchContent or ExternalProject. "
             f"See {_USE_FIND_PACKAGE_DOC} for more information."
         )
         return False

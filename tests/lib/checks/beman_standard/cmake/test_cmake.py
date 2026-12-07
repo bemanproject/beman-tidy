@@ -74,26 +74,24 @@ def test__cmake_default__fix_inplace(repo_info, beman_standard_check_config):
 
 def test__cmake_use_find_package__valid(repo_info, beman_standard_check_config):
     """
-    Test that repositories without git submodules (other than the wg21 exception)
-    and without FetchContent outside infra/ pass the check.
+    Test that repositories that do not fetch dependencies with FetchContent or
+    ExternalProject (outside the root infra/ directory) pass the check.
     """
     valid_repo_paths = [
-        # Repo with find_package dependencies and no .gitmodules
+        # Repo with find_package dependencies
         Path(f"{valid_prefix}/repo-exemplar-v1/"),
         # Repo with FetchContent only under infra/ (excluded from the check)
         Path(f"{valid_prefix}/repo-exemplar-v2/"),
-        # Repo whose .gitmodules only contains the allowed mpark/wg21 submodule
+        # Repo with a git submodule: covered by repository.disallow_git_submodules
         Path(f"{valid_prefix}/repo-exemplar-v3/"),
         # tests/ CMakeLists.txt only mentions FetchContent_Declare in a comment
         Path(f"{valid_prefix}/repo-exemplar-v4/"),
         # tests/ CMakeLists.txt cannot be parsed; it is skipped, not reported
         Path(f"{valid_prefix}/repo-exemplar-v5/"),
-        # .gitmodules only contains wg21, referenced by an SSH URL
-        Path(f"{valid_prefix}/repo-exemplar-v6/"),
         # FetchContent only in tests/vendored/, which .gitignore ignores
+        Path(f"{valid_prefix}/repo-exemplar-v6/"),
+        # Root *.cmake uses ExternalProject_Add without a download step
         Path(f"{valid_prefix}/repo-exemplar-v7/"),
-        # wg21 url followed by an inline git config comment
-        Path(f"{valid_prefix}/repo-exemplar-v8/"),
     ]
 
     run_check_for_each_path(
@@ -107,25 +105,24 @@ def test__cmake_use_find_package__valid(repo_info, beman_standard_check_config):
 
 def test__cmake_use_find_package__invalid(repo_info, beman_standard_check_config):
     """
-    Test that repositories with .gitmodules or FetchContent fail the check.
+    Test that repositories that fetch dependencies with FetchContent or
+    ExternalProject fail the check.
     """
     invalid_repo_paths = [
-        # Repo with a non-empty .gitmodules file
-        Path(f"{invalid_prefix}/repo-exemplar-v1/"),
         # Root CMakeLists.txt uses FetchContent_Declare
-        Path(f"{invalid_prefix}/repo-exemplar-v2/"),
+        Path(f"{invalid_prefix}/repo-exemplar-v1/"),
         # tests/ CMakeLists.txt uses FetchContent_Declare
-        Path(f"{invalid_prefix}/repo-exemplar-v3/"),
+        Path(f"{invalid_prefix}/repo-exemplar-v2/"),
         # examples/ CMakeLists.txt uses FetchContent_Declare
-        Path(f"{invalid_prefix}/repo-exemplar-v4/"),
-        # .gitmodules contains wg21 plus another submodule
-        Path(f"{invalid_prefix}/repo-exemplar-v5/"),
+        Path(f"{invalid_prefix}/repo-exemplar-v3/"),
         # Root deps.cmake uses lowercase fetchcontent_declare
-        Path(f"{invalid_prefix}/repo-exemplar-v6/"),
-        # Second submodule's url has a trailing comment next to the wg21 one
-        Path(f"{invalid_prefix}/repo-exemplar-v7/"),
+        Path(f"{invalid_prefix}/repo-exemplar-v4/"),
         # tests/infra/ is project code, not the root infra/ directory
-        Path(f"{invalid_prefix}/repo-exemplar-v8/"),
+        Path(f"{invalid_prefix}/repo-exemplar-v5/"),
+        # Root CMakeLists.txt downloads a dependency with ExternalProject_Add
+        Path(f"{invalid_prefix}/repo-exemplar-v6/"),
+        # examples/ uses lowercase externalproject_add with a URL
+        Path(f"{invalid_prefix}/repo-exemplar-v7/"),
     ]
 
     run_check_for_each_path(
