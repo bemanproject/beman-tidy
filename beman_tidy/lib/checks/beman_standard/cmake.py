@@ -496,20 +496,47 @@ class CMakeNoSingleUseVarsCheck(CMakeBaseCheck):
         return "CACHE" in values or (values and values[-1] == "PARENT_SCOPE")
 
     @staticmethod
-    def _count_references(commands, var_name):
+    def _bare_name_reads(command):
         """
-        Count the uses of var_name: '${var_name}' expansions and bare names
-        (e.g. 'if(var_name)', 'foreach(x IN LISTS var_name)'). The name being
-        defined by set() / unset() is not a use. Comments are not counted.
+        Return the arguments of command that CMake reads as variable names
+        without '${}': conditions of if() / elseif() / while(), the lists of
+        foreach(... IN LISTS | ZIP_LISTS ...), the <list> of list() and the
+        <var> of string(APPEND | PREPEND). Other bare arguments are literals.
+        """
+        identifier = command.identifier.lower()
+        args = [arg.value for arg in command.args]
+
+        if identifier in ("if", "elseif", "while"):
+            return args
+        if identifier == "foreach":
+            reads, in_lists = [], False
+            for arg in args[1:]:
+                if arg in ("LISTS", "ZIP_LISTS"):
+                    in_lists = True
+                elif arg in ("IN", "ITEMS", "RANGE"):
+                    in_lists = False
+                elif in_lists:
+                    reads.append(arg)
+            return reads
+        if identifier == "list" and len(args) >= 2:
+            return [args[1]]
+        if identifier == "string" and len(args) >= 2 and args[0] in ("APPEND", "PREPEND"):
+            return [args[1]]
+        return []
+
+    @classmethod
+    def _count_references(cls, commands, var_name):
+        """
+        Count the uses of var_name: '${var_name}' expansions anywhere, plus bare
+        names where CMake reads a variable by name (see _bare_name_reads).
+        Comments are not counted.
         """
         expansion = re.compile(r"\$\{" + re.escape(var_name) + r"\}")
         references = 0
         for command in commands:
-            defines = command.identifier.lower() in ("set", "unset")
-            for index, arg in enumerate(command.args):
+            for arg in command.args:
                 references += len(expansion.findall(arg.value))
-                if arg.value == var_name and not (defines and index == 0):
-                    references += 1
+            references += cls._bare_name_reads(command).count(var_name)
         return references
 
     def check(self):

@@ -382,6 +382,8 @@ def test__cmake_no_single_use_vars__valid(repo_info, beman_standard_check_config
         Path(f"{valid_prefix}/valid-no_single_use_vars-v4.txt"),
         # CACHE and ENV{} variables
         Path(f"{valid_prefix}/valid-no_single_use_vars-v5.txt"),
+        # Variables read by name in while(), elseif(), foreach(ZIP_LISTS), string(APPEND)
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v6.txt"),
     ]
 
     run_check_for_each_path(
@@ -408,6 +410,8 @@ def test__cmake_no_single_use_vars__invalid(repo_info, beman_standard_check_conf
         Path(f"{invalid_prefix}/invalid-no_single_use_vars-v4.txt"),
         # Lower-case "cache" is a value, not the CACHE keyword
         Path(f"{invalid_prefix}/invalid-no_single_use_vars-v5.txt"),
+        # Bare name in message() is a literal, not a use
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v6.txt"),
     ]
 
     run_check_for_each_path(
