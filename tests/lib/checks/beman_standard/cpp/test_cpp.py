@@ -84,6 +84,9 @@ def test__cpp_no_flag_forking__valid(repo_info, beman_standard_check_config):
         ("elifdef", [(5, "__cpp_lib_ranges")]),  # #elifdef __cpp_... (C++23)
         ("compound", [(3, "__cpp_lib_ranges")]),  # #if __cplusplus >= N && __cpp_... // comment
         ("continuation", [(3, "__cpp_lib_ranges")]),  # __cpp_... on a continuation line
+        ("splice_in_token", [(3, "__cpp_concepts")]),  # splice inside the macro name
+        ("comment_before_directive", [(3, "__cpp_concepts")]),  # /* ... */ #if __cpp_...
+        ("multiline_comment_in_directive", [(3, "__cpp_lib_ranges")]),  # comment spans lines
         ("indented", [(4, "__cpp_concepts")]),  # indented directive with space after '#'
         ("detail_config", [(4, "__cpp_lib_three_way_comparison")]),  # nested config.hpp
         ("example", [(3, "__cpp_lib_print")]),  # examples/ are in scope

@@ -44,4 +44,26 @@ void use_concepts();
 void use_nodiscard();
 #endif
 
+#if BEMAN_MY_LIB_USE_CONCEPTS /* formerly __cpp_concepts
+*/
+void use_concepts_again();
+#endif
+
+// Directive-looking text inside a multi-line raw string literal is not a directive.
+inline constexpr const char* generated_header = R"cpp(
+#if __cpp_concepts
+#endif
+)cpp";
+
+inline constexpr const char* prefixed_raw = u8R"x(
+    #ifdef __cpp_lib_ranges
+)x";
+
+// Digit separators and character literals do not start a literal that hides the next directive.
+inline constexpr int million = 1'000'000;
+inline constexpr char quote = '"';
+#if BEMAN_MY_LIB_USE_FORMAT
+void use_format_again();
+#endif
+
 #endif

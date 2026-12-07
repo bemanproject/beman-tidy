@@ -7,9 +7,130 @@ from beman_tidy.lib.checks.base.base_check import BaseCheck
 from beman_tidy.lib.checks.base.file_base_check import FileBaseCheck, BatchFileBaseCheck
 from beman_tidy.lib.checks.beman_standard.readme import ReadmeBaseCheck
 from beman_tidy.lib.checks.system.registry import register_beman_standard_check
-from beman_tidy.lib.utils.comments import determine_comment_type
 from beman_tidy.lib.utils.file import get_beman_include_headers, get_non_test_cpp_files
 from beman_tidy.lib.utils.string import normalize_path_for_display
+
+
+_RAW_STRING_START_RE = re.compile(r'(?:u8|u|U|L)?R"([^ ()\\\t\v\f\r\n]{0,16})\(')
+_IDENTIFIER_CHAR_RE = re.compile(r"[A-Za-z0-9_]")
+_PP_NUMBER_CHAR_RE = re.compile(r"[A-Za-z0-9_.']")
+
+
+def _splice_end(text, pos):
+    """
+    If a backslash-newline line splice starts at pos, returns the position after it, else None.
+    Whitespace between the backslash and the newline is tolerated, as compilers do.
+    """
+    if text[pos] != "\\":
+        return None
+    end = pos + 1
+    while end < len(text) and text[end] in " \t\r":
+        end += 1
+    if end < len(text) and text[end] == "\n":
+        return end + 1
+    return None
+
+
+def _is_digit_separator(text, pos):
+    """
+    Returns True if the quote at pos is a C++14 digit separator (as in 1'000), not a character literal.
+    """
+    start = pos
+    while start > 0 and _PP_NUMBER_CHAR_RE.match(text[start - 1]):
+        start -= 1
+    token = text[start:pos]
+    return token[:1].isdigit() or (token[:1] == "." and token[1:2].isdigit())
+
+
+def preprocessor_logical_lines(text):
+    """
+    Splits C++ source into the logical lines the preprocessor sees (translation phases 1-3):
+    backslash-newline splices are removed without adding whitespace, each comment becomes a
+    single space (a multi-line block comment does not end the logical line), and the contents
+    of string, character and raw string literals are dropped.
+
+    Returns a list of (first_physical_line_number, logical_line_text), with 1-based line numbers.
+    """
+    logical_lines = []
+    current = []
+    line_number = 1
+    start_line_number = 1
+    pos = 0
+    length = len(text)
+
+    while pos < length:
+        splice_end = _splice_end(text, pos)
+        if splice_end is not None:
+            pos = splice_end
+            line_number += 1
+            continue
+
+        char = text[pos]
+        if char == "\n":
+            logical_lines.append((start_line_number, "".join(current)))
+            current = []
+            pos += 1
+            line_number += 1
+            start_line_number = line_number
+            continue
+
+        if text.startswith("//", pos):
+            pos += 2
+            while pos < length:
+                splice_end = _splice_end(text, pos)
+                if splice_end is not None:
+                    pos = splice_end
+                    line_number += 1
+                elif text[pos] == "\n":
+                    break
+                else:
+                    pos += 1
+            current.append(" ")
+            continue
+
+        if text.startswith("/*", pos):
+            end = text.find("*/", pos + 2)
+            end = length if end == -1 else end + 2
+            line_number += text.count("\n", pos, end)
+            current.append(" ")
+            pos = end
+            continue
+
+        raw_string = _RAW_STRING_START_RE.match(text, pos)
+        if raw_string and (pos == 0 or not _IDENTIFIER_CHAR_RE.match(text[pos - 1])):
+            terminator = ")" + raw_string.group(1) + '"'
+            end = text.find(terminator, raw_string.end())
+            end = length if end == -1 else end + len(terminator)
+            line_number += text.count("\n", pos, end)
+            current.append('""')
+            pos = end
+            continue
+
+        if char == '"' or (char == "'" and not _is_digit_separator(text, pos)):
+            pos += 1
+            while pos < length:
+                splice_end = _splice_end(text, pos)
+                if splice_end is not None:
+                    pos = splice_end
+                    line_number += 1
+                elif text[pos] == "\\":
+                    pos += 2
+                elif text[pos] == char:
+                    pos += 1
+                    break
+                elif text[pos] == "\n":
+                    break  # unterminated literal: stop at the end of the line
+                else:
+                    pos += 1
+            current.append(char * 2)
+            continue
+
+        current.append(char)
+        pos += 1
+
+    logical_lines.append((start_line_number, "".join(current)))
+    return logical_lines
+
 
 @register_beman_standard_check("cpp.namespace")
 class CppNamespaceCheck(BatchFileBaseCheck):
@@ -121,10 +242,6 @@ class CppNoFlagForkingCheck(BatchFileBaseCheck):
     # #if, #elif, #ifdef, #ifndef, #elifdef, #elifndef (C++23)
     _CONDITIONAL_DIRECTIVE_RE = re.compile(r"^\s*#\s*(?:if|elif|ifdef|ifndef|elifdef|elifndef)\b")
     _FEATURE_TEST_MACRO_RE = re.compile(r"\b__cpp_\w+")
-    _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/")
-    # A block comment opened on the directive line and closed on a later line.
-    _UNTERMINATED_BLOCK_COMMENT_RE = re.compile(r"/\*.*$")
-    _LINE_COMMENT_RE = re.compile(r"//.*$")
 
     def __init__(self, repo_info, beman_standard_check_config):
         super().__init__(repo_info, beman_standard_check_config)
@@ -147,31 +264,16 @@ class CppNoFlagForkingCheck(BatchFileBaseCheck):
         def _find_violations(self):
             """
             Returns a list of (line_number, macro) for each conditional directive that uses a
-            __cpp_* feature test macro. Continuation lines are joined and comments are ignored.
+            __cpp_* feature test macro, where line_number is the directive's first physical line.
             """
             outer = CppNoFlagForkingCheck
-            lines = self.read_lines()
             violations = []
-            line_index = 0
-            while line_index < len(lines):
-                start_index = line_index
-                directive = lines[line_index].rstrip("\n")
-                while directive.rstrip().endswith("\\") and line_index + 1 < len(lines):
-                    line_index += 1
-                    directive = directive.rstrip()[:-1] + " " + lines[line_index].rstrip("\n")
-                line_index += 1
-
-                if not outer._CONDITIONAL_DIRECTIVE_RE.match(directive):
+            for line_number, logical_line in preprocessor_logical_lines(self.read()):
+                if not outer._CONDITIONAL_DIRECTIVE_RE.match(logical_line):
                     continue
-                if determine_comment_type(lines, start_index) is not None:
-                    continue
-
-                directive = outer._BLOCK_COMMENT_RE.sub(" ", directive)
-                directive = outer._LINE_COMMENT_RE.sub("", directive)
-                directive = outer._UNTERMINATED_BLOCK_COMMENT_RE.sub("", directive)
-                match = outer._FEATURE_TEST_MACRO_RE.search(directive)
+                match = outer._FEATURE_TEST_MACRO_RE.search(logical_line)
                 if match:
-                    violations.append((start_index + 1, match.group(0)))
+                    violations.append((line_number, match.group(0)))
             return violations
 
         def check(self):
