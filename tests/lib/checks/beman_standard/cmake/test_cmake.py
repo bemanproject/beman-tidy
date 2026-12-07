@@ -382,6 +382,12 @@ def test__cmake_config__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/valid-config-v4.txt"),
         # Upper-case command, TARGETS from a list variable, explicit NAMESPACE beman::
         Path(f"{valid_prefix}/valid-config-v5.txt"),
+        # Variable resolved at the beman_install_library() call, changed afterwards
+        Path(f"{valid_prefix}/valid-config-v6.txt"),
+        # beman_install_library() inside a called function and nested if() blocks
+        Path(f"{valid_prefix}/valid-config-v7.txt"),
+        # Quoted arguments
+        Path(f"{valid_prefix}/valid-config-v8.txt"),
     ]
 
     run_check_for_each_path(
@@ -416,6 +422,12 @@ def test__cmake_config__invalid(repo_info, beman_standard_check_config):
         Path(f"{invalid_prefix}/invalid-config-v8.txt"),
         # beman_install_library() with an unresolvable package name
         Path(f"{invalid_prefix}/invalid-config-v9.txt"),
+        # beman_install_library() only inside a function that is never called
+        Path(f"{invalid_prefix}/invalid-config-v10.txt"),
+        # beman_install_library() only inside if(FALSE) / elseif(0)
+        Path(f"{invalid_prefix}/invalid-config-v11.txt"),
+        # Variable holds another name at the beman_install_library() call
+        Path(f"{invalid_prefix}/invalid-config-v12.txt"),
     ]
 
     run_check_for_each_path(

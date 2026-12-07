@@ -7,7 +7,17 @@ from collections.abc import Iterable
 import re
 
 import cmake_parser
-from cmake_parser.ast import AstNode, Command, If, Option
+from cmake_parser.ast import (
+    AstNode,
+    Block,
+    Command,
+    ForEach,
+    Function,
+    If,
+    Macro,
+    Option,
+    While,
+)
 
 from beman_tidy.lib.utils.cmake import (
     cmake_build_skip_subdir_option_pattern,
@@ -385,12 +395,18 @@ class CMakeConfigCheck(CMakeBaseCheck):
       EXPORT_NAME <short_name> on <library_name>, install(EXPORT <set> ... NAMESPACE beman::)
       and install(FILES ... <library_name>-config.cmake ...).
 
-    Variables from project() and set() are resolved on a best-effort basis.
+    Commands are evaluated in order, on a best-effort basis: variables from project(),
+    set(), unset() and option() are resolved as they are at each command, function and
+    macro bodies count only where they are called, and if() branches are skipped only
+    when the condition is a constant (e.g. if(FALSE)). Other conditions are not
+    evaluated, so commands in all of their branches count.
     """
 
     _VARIABLE_REFERENCE = re.compile(r"\$\{([A-Za-z0-9_.+-]+)\}")
     _MAX_RESOLVE_DEPTH = 10
+    _MAX_CALL_DEPTH = 10
     _BEMAN_NAMESPACE = "beman::"
+    _BEMAN_INSTALL_LIBRARY = "beman_install_library"
     _BEMAN_INSTALL_LIBRARY_KEYWORDS = {
         "TARGETS",
         "DEPENDENCIES",
@@ -425,24 +441,35 @@ class CMakeConfigCheck(CMakeBaseCheck):
         "NAMELINK_ONLY",
         "NAMELINK_SKIP",
     }
+    # Constants that make if(<constant>) always true or always false.
+    _TRUE_CONSTANTS = {"1", "ON", "YES", "TRUE", "Y"}
+    _FALSE_CONSTANTS = {"0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND", ""}
+
+    class _InstallState:
+        """What the walked commands install, collected across the whole file."""
+
+        def __init__(self):
+            self.calls_beman_install_library = False
+            self.export_sets = set()
+            self.namespaced_export_sets = set()
+            self.has_export_name = False
+            self.installs_config_file = False
 
     def __init__(self, repo_info, beman_standard_check_config):
         super().__init__(repo_info, beman_standard_check_config)
 
     def check(self):
-        commands = [
-            item for item in self.get_cmake_parse_raw() if isinstance(item, Command)
-        ]
-        variables = self._collect_variables(commands)
-        resolved_commands = [
-            (command.identifier.lower(), self._resolve_args(command, variables))
-            for command in commands
-        ]
+        state = self._InstallState()
+        self._walk(list(self.get_cmake_parse_tree()), {}, {}, state, 0)
 
-        if self._calls_beman_install_library(resolved_commands):
+        if state.calls_beman_install_library:
             return True
 
-        if self._installs_config_package(resolved_commands):
+        if (
+            state.export_sets & state.namespaced_export_sets
+            and state.has_export_name
+            and state.installs_config_file
+        ):
             return True
 
         self.log(
@@ -467,27 +494,90 @@ class CMakeConfigCheck(CMakeBaseCheck):
         )
         return False
 
-    def _collect_variables(self, commands):
+    def _walk(self, nodes, variables, functions, state, depth):
         """
-        Collect a best-effort map of variables from project() and set() calls,
-        so that arguments such as ${PROJECT_NAME} can be resolved.
-        List values are stored ';'-separated, as CMake does.
+        Evaluate the nodes in order. variables maps names to ';'-separated values;
+        functions maps lower-case names to their function() / macro() definitions.
         """
-        variables = {}
-        for command in commands:
-            identifier = command.identifier.lower()
-            values = [arg.value for arg in command.args]
-            if identifier == "project" and values:
-                variables["PROJECT_NAME"] = values[0]
-            elif identifier == "set" and len(values) >= 2:
-                if "CACHE" in values[1:]:
-                    value = values[1 : values.index("CACHE", 1)]
-                elif values[-1] == "PARENT_SCOPE":
-                    value = values[1:-1]
-                else:
-                    value = values[1:]
-                variables[values[0]] = ";".join(value)
-        return variables
+        for node in nodes:
+            if isinstance(node, (Function, Macro)):
+                if node.args:
+                    functions[node.args[0].value.lower()] = node
+                continue
+
+            if isinstance(node, If):
+                condition = self._constant_condition(node.args, variables)
+                if condition is not False:
+                    self._walk(node.if_true or [], variables, functions, state, depth)
+                if condition is not True:
+                    self._walk(node.if_false or [], variables, functions, state, depth)
+                continue
+
+            if isinstance(node, (ForEach, While, Block)):
+                self._walk(node.body or [], variables, functions, state, depth)
+                continue
+
+            if isinstance(node, Command):
+                identifier = node.identifier.lower()
+            else:
+                identifier = type(node).__name__.lower()
+            args = self._resolve_args(getattr(node, "args", None) or [], variables)
+
+            definition = functions.get(identifier)
+            if definition is not None and identifier != self._BEMAN_INSTALL_LIBRARY:
+                if depth < self._MAX_CALL_DEPTH:
+                    # A function has its own variable scope; a macro shares the caller's.
+                    scope = variables if isinstance(definition, Macro) else dict(variables)
+                    self._walk(definition.body or [], scope, functions, state, depth + 1)
+                continue
+
+            self._evaluate_command(identifier, args, variables, state)
+
+    def _evaluate_command(self, identifier, args, variables, state):
+        if identifier == "project" and args:
+            variables["PROJECT_NAME"] = args[0]
+        elif identifier == "set" and args:
+            name, values = args[0], args[1:]
+            if "CACHE" in values:
+                values = values[: values.index("CACHE")]
+            elif values[-1:] == ["PARENT_SCOPE"]:
+                # Sets the variable in the parent scope only.
+                return
+            if values:
+                variables[name] = ";".join(values)
+            else:
+                variables.pop(name, None)
+        elif identifier == "unset" and args:
+            variables.pop(args[0], None)
+        elif identifier == "option" and args:
+            # option() does not override a variable that is already set.
+            variables.setdefault(args[0], args[2] if len(args) >= 3 else "OFF")
+        elif identifier == self._BEMAN_INSTALL_LIBRARY:
+            if self._is_beman_install_library_for_library(args):
+                state.calls_beman_install_library = True
+        elif identifier == "install" and args:
+            self._evaluate_install(args, state)
+        elif identifier == "set_target_properties":
+            state.has_export_name |= self._sets_export_name(args, "PROPERTIES")
+        elif identifier == "set_property" and args[:1] == ["TARGET"]:
+            state.has_export_name |= self._sets_export_name(args[1:], "PROPERTY")
+
+    def _constant_condition(self, condition_args, variables):
+        """
+        Return True / False for if(<constant>), e.g. if(FALSE) or if(${VAR}) where VAR
+        holds a constant, and None for any other condition.
+        """
+        if len(condition_args) != 1:
+            return None
+        value = self._resolve(condition_args[0].value, variables).upper()
+        if value in self._TRUE_CONSTANTS:
+            return True
+        if value in self._FALSE_CONSTANTS or value.endswith("-NOTFOUND"):
+            return False
+        try:
+            return float(value) != 0
+        except ValueError:
+            return None
 
     def _resolve(self, value, variables):
         for _ in range(self._MAX_RESOLVE_DEPTH):
@@ -499,10 +589,10 @@ class CMakeConfigCheck(CMakeBaseCheck):
             value = resolved
         return value
 
-    def _resolve_args(self, command, variables):
+    def _resolve_args(self, raw_args, variables):
         """Resolve variables in all arguments and expand ';'-separated lists."""
         args = []
-        for arg in command.args:
+        for arg in raw_args:
             args.extend(
                 item for item in self._resolve(arg.value, variables).split(";") if item
             )
@@ -521,58 +611,34 @@ class CMakeConfigCheck(CMakeBaseCheck):
                 values[current].append(arg)
         return values
 
-    def _calls_beman_install_library(self, resolved_commands):
-        for identifier, args in resolved_commands:
-            if identifier != "beman_install_library" or not args:
-                continue
-            if args[0] != self.library_name:
-                continue
+    def _is_beman_install_library_for_library(self, args):
+        if not args or args[0] != self.library_name:
+            return False
+        values = self._keyword_values(args[1:], self._BEMAN_INSTALL_LIBRARY_KEYWORDS)
+        if self.library_name not in values.get("TARGETS", []):
+            return False
+        return values.get("NAMESPACE", [self._BEMAN_NAMESPACE]) == [self._BEMAN_NAMESPACE]
 
-            values = self._keyword_values(args[1:], self._BEMAN_INSTALL_LIBRARY_KEYWORDS)
-            if self.library_name not in values.get("TARGETS", []):
-                continue
-            if values.get("NAMESPACE", [self._BEMAN_NAMESPACE]) != [self._BEMAN_NAMESPACE]:
-                continue
-            return True
-        return False
-
-    def _installs_config_package(self, resolved_commands):
-        config_file_name = f"{self.library_name}-config.cmake"
-        export_sets = set()
-        namespaced_export_sets = set()
-        has_export_name = False
-        installs_config_file = False
-
-        for identifier, args in resolved_commands:
-            if identifier == "install" and args:
-                mode = args[0]
-                if mode == "TARGETS":
-                    targets = []
-                    for arg in args[1:]:
-                        if arg in self._INSTALL_TARGETS_KEYWORDS:
-                            break
-                        targets.append(arg)
-                    if self.library_name in targets and "EXPORT" in args:
-                        export_index = args.index("EXPORT")
-                        if export_index + 1 < len(args):
-                            export_sets.add(args[export_index + 1])
-                elif mode == "EXPORT" and len(args) >= 2:
-                    for keyword, value in zip(args, args[1:]):
-                        if keyword == "NAMESPACE" and value == self._BEMAN_NAMESPACE:
-                            namespaced_export_sets.add(args[1])
-                elif mode == "FILES":
-                    if any(arg.split("/")[-1] == config_file_name for arg in args[1:]):
-                        installs_config_file = True
-            elif identifier == "set_target_properties":
-                has_export_name |= self._sets_export_name(args, "PROPERTIES")
-            elif identifier == "set_property" and args[:1] == ["TARGET"]:
-                has_export_name |= self._sets_export_name(args[1:], "PROPERTY")
-
-        return (
-            bool(export_sets & namespaced_export_sets)
-            and has_export_name
-            and installs_config_file
-        )
+    def _evaluate_install(self, args, state):
+        mode = args[0]
+        if mode == "TARGETS":
+            targets = []
+            for arg in args[1:]:
+                if arg in self._INSTALL_TARGETS_KEYWORDS:
+                    break
+                targets.append(arg)
+            if self.library_name in targets and "EXPORT" in args:
+                export_index = args.index("EXPORT")
+                if export_index + 1 < len(args):
+                    state.export_sets.add(args[export_index + 1])
+        elif mode == "EXPORT" and len(args) >= 2:
+            for keyword, value in zip(args, args[1:]):
+                if keyword == "NAMESPACE" and value == self._BEMAN_NAMESPACE:
+                    state.namespaced_export_sets.add(args[1])
+        elif mode == "FILES":
+            config_file_name = f"{self.library_name}-config.cmake"
+            if any(arg.split("/")[-1] == config_file_name for arg in args[1:]):
+                state.installs_config_file = True
 
     def _sets_export_name(self, args, properties_keyword):
         """
