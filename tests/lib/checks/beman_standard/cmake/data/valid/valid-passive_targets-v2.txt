@@ -22,3 +22,12 @@ target_compile_definitions(
     PRIVATE
         "BEMAN_EXEMPLAR_EXPR=(1)"
 )
+
+# Visibility keywords inside quoted values are not scopes, and '#' inside quotes
+# does not start a comment.
+target_compile_definitions(
+    beman.exemplar
+    PRIVATE
+        "BEMAN_EXEMPLAR_MODE=PUBLIC"
+        "BEMAN_EXEMPLAR_TAG=#1"
+)

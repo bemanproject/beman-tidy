@@ -374,7 +374,7 @@ def test__cmake_passive_targets__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/CMakeLists-v1.txt"),
         # target_compile_definitions with PRIVATE visibility only
         Path(f"{valid_prefix}/valid-passive_targets-v1.txt"),
-        # commented-out calls, a look-alike helper, a PRIVATE value with parentheses
+        # commented-out calls, a look-alike helper, PRIVATE values with '(', 'PUBLIC' or '#'
         Path(f"{valid_prefix}/valid-passive_targets-v2.txt"),
         # repository scan: violations under the ignored build/ directory are skipped
         Path(f"{valid_prefix}/repo-passive_targets-v1"),
@@ -406,6 +406,10 @@ def test__cmake_passive_targets__invalid(
         Path(f"{invalid_prefix}/invalid-passive_targets-v4.txt"),
         # file that cannot be parsed
         Path(f"{invalid_prefix}/invalid-passive_targets-v5.txt"),
+        # PUBLIC after a quoted value with an unbalanced ')'
+        Path(f"{invalid_prefix}/invalid-passive_targets-v6.txt"),
+        # PUBLIC after a quoted value containing '#'
+        Path(f"{invalid_prefix}/invalid-passive_targets-v7.txt"),
         # repository scan: violation in a nested tests/CMakeLists.txt
         Path(f"{invalid_prefix}/repo-passive_targets-v1"),
     ]
