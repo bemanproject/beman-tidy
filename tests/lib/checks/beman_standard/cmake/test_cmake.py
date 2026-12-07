@@ -377,6 +377,8 @@ def test__cmake_implicit_defaults__valid(repo_info, beman_standard_check_config)
         Path(f"{valid_prefix}/valid-implicit_defaults-v2.txt"),
         # Comments in install(), mixed and non-default top-level destinations
         Path(f"{valid_prefix}/valid-implicit_defaults-v3.txt"),
+        # Literal paths, generic fallbacks, shared and unknown targets
+        Path(f"{valid_prefix}/valid-implicit_defaults-v4.txt"),
     ]
 
     run_check_for_each_path(
@@ -395,10 +397,12 @@ def test__cmake_implicit_defaults__invalid(repo_info, beman_standard_check_confi
     invalid_cmake_paths = [
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v1.txt"),
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v2.txt"),
-        # Default destinations written as literal paths, inside if()
+        # Default destinations with a trailing slash or quotes, inside if()
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v3.txt"),
         # Executable installed to the default binary directory
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v4.txt"),
+        # Header file set with a custom name
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v5.txt"),
     ]
 
     run_check_for_each_path(
@@ -421,6 +425,7 @@ def test__cmake_implicit_defaults__fix_inplace(
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v2.txt"),
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v3.txt"),
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v4.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v5.txt"),
     ]
 
     run_fix_inplace_for_each_file_path(

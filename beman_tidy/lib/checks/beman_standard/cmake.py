@@ -476,14 +476,18 @@ class CMakeSkipExamplesCheck(CMakeBaseCheck):
 class CMakeImplicitDefaultsCheck(CMakeBaseCheck):
     """
     Flags install(TARGETS ...) DESTINATION arguments that only restate CMake's
-    built-in default for that artifact kind (see the install() documentation).
+    default for that artifact kind (see the install() documentation), i.e. those
+    that can be omitted without changing where anything is installed.
     Artifact kinds without a default destination (e.g. FILE_SET CXX_MODULES,
-    CXX_MODULES_BMI, INCLUDES) and non-default destinations are left alone.
+    CXX_MODULES_BMI, INCLUDES), non-default and literal destinations, and
+    targets whose kind is not known from this file are left alone.
     """
 
-    _BINDIR = frozenset({"${CMAKE_INSTALL_BINDIR}", "bin"})
-    _LIBDIR = frozenset({"${CMAKE_INSTALL_LIBDIR}", "lib"})
-    _INCLUDEDIR = frozenset({"${CMAKE_INSTALL_INCLUDEDIR}", "include"})
+    # Only the GNUInstallDirs variables are known to match CMake's defaults:
+    # literal paths may differ (e.g. CMAKE_INSTALL_LIBDIR=lib64).
+    _BINDIR = frozenset({"${CMAKE_INSTALL_BINDIR}"})
+    _LIBDIR = frozenset({"${CMAKE_INSTALL_LIBDIR}"})
+    _INCLUDEDIR = frozenset({"${CMAKE_INSTALL_INCLUDEDIR}"})
 
     # Destinations CMake uses when DESTINATION is omitted, per artifact kind.
     _DEFAULT_DESTINATIONS = {
@@ -493,6 +497,20 @@ class CMakeImplicitDefaultsCheck(CMakeBaseCheck):
         "PUBLIC_HEADER": _INCLUDEDIR,
         "PRIVATE_HEADER": _INCLUDEDIR,
         "FILE_SET HEADERS": _INCLUDEDIR,
+    }
+
+    _LIBRARY_TYPES = frozenset({"STATIC", "SHARED", "MODULE", "INTERFACE", "OBJECT"})
+
+    # Destinations a DESTINATION before any artifact kind may hold for each
+    # target kind without moving that target's artifacts from their defaults.
+    # Shared and module libraries (and libraries whose type depends on
+    # BUILD_SHARED_LIBS) install a RUNTIME artifact to the bin directory on
+    # DLL platforms, so no single directory is the default for all of them.
+    # Interface libraries have no artifacts of their own.
+    _GENERIC_DEFAULTS = {
+        "STATIC": _LIBDIR,
+        "INTERFACE": _BINDIR | _LIBDIR | _INCLUDEDIR,
+        "EXECUTABLE": _BINDIR,
     }
 
     # Keywords that start a new artifact kind section in install(TARGETS ...).
@@ -549,84 +567,126 @@ class CMakeImplicitDefaultsCheck(CMakeBaseCheck):
 
     def _target_kinds(self, commands):
         """
-        Maps target names defined in this file to "library" or "executable".
+        Maps target names defined in this file to their kind: the add_library
+        type (STATIC, SHARED, MODULE, INTERFACE, OBJECT or "UNSPECIFIED", which
+        depends on BUILD_SHARED_LIBS), "EXECUTABLE" or "MACOSX_BUNDLE".
         """
         kinds = {}
         for command in commands:
-            args = self._code_args(command)
+            args = [arg.value for arg in self._code_args(command)]
             if not args:
                 continue
             identifier = command.identifier.lower()
+            second = args[1] if len(args) > 1 else None
+            if second in ("ALIAS", "IMPORTED"):
+                continue
             if identifier == "add_library":
-                if len(args) < 2 or args[1].value not in ("ALIAS", "IMPORTED"):
-                    kinds[args[0].value] = "library"
+                kinds[args[0]] = second if second in self._LIBRARY_TYPES else "UNSPECIFIED"
             elif identifier == "add_executable":
-                if len(args) < 2 or args[1].value not in ("ALIAS", "IMPORTED"):
-                    kinds[args[0].value] = "executable"
+                kinds[args[0]] = second if second == "MACOSX_BUNDLE" else "EXECUTABLE"
         return kinds
 
-    def _top_level_defaults(self, args, target_kinds):
+    def _file_set_types(self, commands):
         """
-        A DESTINATION given before any artifact kind applies to every artifact,
-        so it only restates a default when all targets share that default.
-        Unknown targets (e.g. defined elsewhere or via variables) may be either.
+        Maps file set names declared with target_sources() in this file to their
+        type. A set without TYPE must be named HEADERS or CXX_MODULES.
         """
-        names = []
-        for arg in args[1:]:
-            if arg.value in self._ARTIFACT_KINDS or arg.value in self._OPTION_KEYWORDS:
-                break
-            names.append(arg.value)
-        kinds = {target_kinds.get(name) for name in names}
-        if kinds == {"library"}:
-            return self._LIBDIR
-        if kinds == {"executable"}:
-            return self._BINDIR
-        if kinds == {None}:
-            return self._LIBDIR | self._BINDIR
-        return frozenset()
+        types = {}
+        for command in commands:
+            if command.identifier.lower() != "target_sources":
+                continue
+            args = [arg.value for arg in self._code_args(command)]
+            for index, arg in enumerate(args[:-1]):
+                if arg != "FILE_SET":
+                    continue
+                name = args[index + 1]
+                file_set_type = name
+                if index + 3 < len(args) and args[index + 2] == "TYPE":
+                    file_set_type = args[index + 3]
+                if types.get(name, file_set_type) != file_set_type:
+                    file_set_type = None  # Same name, different types: unknown.
+                types[name] = file_set_type
+        return types
 
-    def _find_default_destinations(self, command, target_kinds):
+    def _generic_candidates(self, target_names, target_kinds):
+        """
+        Destinations that a DESTINATION given before any artifact kind may hold
+        without moving the targets' own artifacts away from their defaults.
+        It applies to every artifact of every target, so all must agree.
+        """
+        if not target_names:
+            return frozenset()
+        candidates = self._BINDIR | self._LIBDIR | self._INCLUDEDIR
+        for name in target_names:
+            candidates &= self._GENERIC_DEFAULTS.get(target_kinds.get(name), frozenset())
+        return candidates
+
+    def _find_default_destinations(self, command, target_kinds, file_set_types):
         """
         For one install(TARGETS ...) command, returns:
-        - (kind, DESTINATION token, value token) for each DESTINATION that
-          equals CMake's default for its artifact kind;
+        - (kind, DESTINATION token, value token) for each DESTINATION that can
+          be omitted without changing where anything is installed;
         - [kind keyword token, kind, tokens] for each artifact kind section.
         """
         args = self._code_args(command)
         if not args or args[0].value != "TARGETS":
             return [], []
 
-        top_level = self._top_level_defaults(args, target_kinds)
-        found = []
-        sections = []  # [kind keyword token, [tokens in the section]]
-        kind = None
+        target_names = []
+        for arg in args[1:]:
+            if arg.value in self._ARTIFACT_KINDS or arg.value in self._OPTION_KEYWORDS:
+                break
+            target_names.append(arg.value)
+
+        generic = None  # (DESTINATION token, value token) before any artifact kind
+        sections = []  # [kind keyword token, kind, tokens, (DESTINATION, value) or None]
         index = 0
         while index < len(args):
             arg = args[index]
             if arg.value in self._ARTIFACT_KINDS:
                 kind = arg.value
-                keyword = arg
                 if arg.value == "FILE_SET" and index + 1 < len(args):
-                    # Only the conventional HEADERS set has a known type here.
                     index += 1
-                    kind = f"FILE_SET {args[index].value}"
-                sections.append([keyword, kind, []])
+                    name = args[index].value
+                    kind = f"FILE_SET {file_set_types.get(name, name)}"
+                sections.append([arg, kind, [], None])
             elif arg.value == "DESTINATION" and index + 1 < len(args):
-                value = args[index + 1]
-                defaults = (
-                    self._DEFAULT_DESTINATIONS.get(kind, frozenset())
-                    if kind
-                    else top_level
-                )
-                if self._normalize_destination(value.value) in defaults:
-                    found.append((kind or "TARGETS", arg, value))
+                destination = (arg, args[index + 1])
                 if sections:
-                    sections[-1][2].extend([arg, value])
+                    sections[-1][2].extend(destination)
+                    sections[-1][3] = destination
+                else:
+                    generic = destination
                 index += 1
             elif sections:
                 sections[-1][2].append(arg)
             index += 1
-        return found, sections
+
+        def is_default(kind, value):
+            defaults = self._DEFAULT_DESTINATIONS.get(kind, frozenset())
+            return self._normalize_destination(value.value) in defaults
+
+        found = []
+        generic_is_default = False
+        if generic is not None:
+            value = self._normalize_destination(generic[1].value)
+            generic_is_default = value in self._generic_candidates(
+                target_names, target_kinds
+            ) and all(
+                destination is not None or is_default(kind, generic[1])
+                for _, kind, _, destination in sections
+            )
+            if generic_is_default:
+                found.append(("TARGETS", *generic))
+
+        # Without its own DESTINATION a section falls back to the generic one,
+        # so its own is only redundant if the generic one goes away as well.
+        if generic is None or generic_is_default:
+            for _, kind, _, destination in sections:
+                if destination is not None and is_default(kind, destination[1]):
+                    found.append((kind, *destination))
+
+        return found, [section[:3] for section in sections]
 
     def _scan(self):
         commands = [
@@ -635,11 +695,14 @@ class CMakeImplicitDefaultsCheck(CMakeBaseCheck):
             if isinstance(command, Command)
         ]
         target_kinds = self._target_kinds(commands)
+        file_set_types = self._file_set_types(commands)
         results = []
         for command in commands:
             if command.identifier.lower() != "install":
                 continue
-            found, sections = self._find_default_destinations(command, target_kinds)
+            found, sections = self._find_default_destinations(
+                command, target_kinds, file_set_types
+            )
             if found:
                 results.append((command, found, sections))
         return results

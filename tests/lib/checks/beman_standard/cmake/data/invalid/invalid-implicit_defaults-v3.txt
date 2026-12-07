@@ -12,14 +12,16 @@ project(
 add_library(beman.exemplar STATIC)
 add_library(beman::exemplar ALIAS beman.exemplar)
 
+include(GNUInstallDirs)
+
 if(BEMAN_EXEMPLAR_INSTALL)
     install(
         TARGETS beman.exemplar
         EXPORT beman.exemplar-targets
         LIBRARY
-            DESTINATION lib/
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}/
         ARCHIVE
-            DESTINATION "lib"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         FILE_SET HEADERS
     )
 endif()
