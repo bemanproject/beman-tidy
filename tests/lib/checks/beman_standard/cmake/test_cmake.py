@@ -88,6 +88,12 @@ def test__cmake_use_find_package__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/repo-exemplar-v4/"),
         # tests/ CMakeLists.txt cannot be parsed; it is skipped, not reported
         Path(f"{valid_prefix}/repo-exemplar-v5/"),
+        # .gitmodules only contains wg21, referenced by an SSH URL
+        Path(f"{valid_prefix}/repo-exemplar-v6/"),
+        # FetchContent only in tests/vendored/, which .gitignore ignores
+        Path(f"{valid_prefix}/repo-exemplar-v7/"),
+        # wg21 url followed by an inline git config comment
+        Path(f"{valid_prefix}/repo-exemplar-v8/"),
     ]
 
     run_check_for_each_path(
@@ -116,6 +122,10 @@ def test__cmake_use_find_package__invalid(repo_info, beman_standard_check_config
         Path(f"{invalid_prefix}/repo-exemplar-v5/"),
         # Root deps.cmake uses lowercase fetchcontent_declare
         Path(f"{invalid_prefix}/repo-exemplar-v6/"),
+        # Second submodule's url has a trailing comment next to the wg21 one
+        Path(f"{invalid_prefix}/repo-exemplar-v7/"),
+        # tests/infra/ is project code, not the root infra/ directory
+        Path(f"{invalid_prefix}/repo-exemplar-v8/"),
     ]
 
     run_check_for_each_path(

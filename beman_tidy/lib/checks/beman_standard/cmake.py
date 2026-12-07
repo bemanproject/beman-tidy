@@ -16,6 +16,7 @@ from beman_tidy.lib.utils.cmake import (
 from ..system.registry import register_beman_standard_check
 from ..base.base_check import BaseCheck
 from ..base.file_base_check import FileBaseCheck
+from ...utils.config import get_ignore_matcher
 from ...utils.string import normalize_path_for_display
 
 # [cmake.*] checks category.
@@ -223,8 +224,61 @@ _USE_FIND_PACKAGE_DOC = (
 
 # Known exception from repository.disallow_git_submodules: the mpark/wg21
 # paper framework is not a C++ dependency, so it is not fetched via CMake.
-_ALLOWED_SUBMODULE_URL = re.compile(r"^https://github\.com/mpark/wg21(?:\.git)?/?$")
-_SUBMODULE_URL = re.compile(r"^\s*url\s*=\s*(\S+)\s*$", re.MULTILINE)
+_ALLOWED_SUBMODULE_REPO = "github.com/mpark/wg21"
+_GITMODULES_SECTION = re.compile(r'^\[\s*submodule\s+"(.*)"\s*\]$')
+_GITMODULES_KEY_VALUE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$")
+
+
+def _strip_git_config_value(value):
+    """
+    Return a git config value without its inline comment and quotes.
+    In git config syntax, '#' and ';' start a comment unless they are quoted.
+    """
+    result = []
+    in_quotes = False
+    for char in value:
+        if char == '"':
+            in_quotes = not in_quotes
+            continue
+        if char in "#;" and not in_quotes:
+            break
+        result.append(char)
+    return "".join(result).strip()
+
+
+def _parse_gitmodules_urls(content):
+    """
+    Return one url per [submodule "..."] section of a .gitmodules file, or None
+    for a section without a url. Returns None if the content has no sections.
+    """
+    urls = []
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line[0] in "#;":
+            continue
+        if _GITMODULES_SECTION.match(line):
+            urls.append(None)
+            continue
+        match = _GITMODULES_KEY_VALUE.match(line)
+        if match and urls and match.group(1).lower() == "url":
+            urls[-1] = _strip_git_config_value(match.group(2))
+    return urls if urls else None
+
+
+def _normalize_git_repository(url):
+    """
+    Return '<host>/<owner>/<repo>' for HTTPS, SSH and scp-like git URLs, e.g.
+    'https://github.com/mpark/wg21.git' and 'git@github.com:mpark/wg21.git'.
+    """
+    url = url.strip().lower()
+    url = re.sub(r"^[a-z+]+://", "", url)
+    url = re.sub(r"^[^@/]+@", "", url)
+    url = url.replace(":", "/", 1) if re.match(r"^[^/]+:(?!\d+/)", url) else url
+    url = re.sub(r":\d+/", "/", url, count=1)
+    url = url.rstrip("/")
+    if url.endswith(".git"):
+        url = url[: -len(".git")]
+    return url
 
 
 def _has_fetch_content_declare(content):
@@ -253,13 +307,23 @@ class CMakeUseFindPackageCheck(BaseCheck):
                 f"See {_USE_FIND_PACKAGE_DOC} for more information."
             )
             return True
-        urls = _SUBMODULE_URL.findall(content)
-        if not urls:
-            # Non-empty .gitmodules without a parsable url: treat it as a submodule.
+        urls = _parse_gitmodules_urls(content)
+        if urls is None:
+            # Non-empty .gitmodules without a parsable section: treat it as a submodule.
             return len(content.strip()) > 0
-        return any(not _ALLOWED_SUBMODULE_URL.match(url) for url in urls)
+        return any(
+            url is None or _normalize_git_repository(url) != _ALLOWED_SUBMODULE_REPO
+            for url in urls
+        )
 
     def _cmake_files_to_check(self):
+        """
+        The root CMakeLists.txt, the root *.cmake files and every CMake file under
+        tests/ and examples/. The root infra/ directory is never entered, and
+        paths ignored by the repository (built-in ignores such as build/,
+        ignored_paths, .gitignore) are skipped.
+        """
+        ignores = get_ignore_matcher(self.repo_info)
         cmake_files = []
 
         root_cmake = self.repo_path / "CMakeLists.txt"
@@ -276,12 +340,16 @@ class CMakeUseFindPackageCheck(BaseCheck):
             for cmake_file in subdir_path.rglob("*"):
                 if not cmake_file.is_file():
                     continue
-                if "infra" in cmake_file.relative_to(self.repo_path).parts:
-                    continue
                 if cmake_file.name == "CMakeLists.txt" or cmake_file.suffix == ".cmake":
                     cmake_files.append(cmake_file)
 
-        return sorted(set(cmake_files))
+        return sorted(
+            cmake_file
+            for cmake_file in set(cmake_files)
+            if not ignores.is_ignored(
+                cmake_file.relative_to(self.repo_path).as_posix(), is_dir=False
+            )
+        )
 
     def check(self):
         if self._has_disallowed_submodules():
