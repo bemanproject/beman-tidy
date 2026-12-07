@@ -375,8 +375,6 @@ def test__cmake_passive_projects__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/passive_projects-v1"),
         # Forbidden set() calls only in comments.
         Path(f"{valid_prefix}/passive_projects-v2"),
-        # Flags set only in a toolchain file (user settings).
-        Path(f"{valid_prefix}/passive_projects-v3"),
         # Flags set in a file included only from a toolchain file.
         Path(f"{valid_prefix}/passive_projects-v4"),
         # CMAKE_CXX_STANDARD set only as a default, inside if(NOT DEFINED ...).
@@ -386,8 +384,11 @@ def test__cmake_passive_projects__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/passive_projects-v6"),
         # Defaults only: if(NOT <variable>) and a CACHE entry without FORCE.
         Path(f"{valid_prefix}/passive_projects-v7"),
-        # A CMake file that cannot be parsed is skipped, not a crash.
+        # A CMake file that cannot be parsed is checked line by line; this one
+        # has nothing to report.
         Path(f"{valid_prefix}/passive_projects-v8"),
+        # CMAKE_CXX_FLAGS_<CONFIG> set only as a default.
+        Path(f"{valid_prefix}/passive_projects-v9"),
     ]
 
     run_check_for_each_path(
@@ -429,6 +430,18 @@ def test__cmake_passive_projects__invalid(repo_info, beman_standard_check_config
         Path(f"{invalid_prefix}/invalid-passive_projects-v11"),
         # list(APPEND CMAKE_CXX_FLAGS ...)
         Path(f"{invalid_prefix}/invalid-passive_projects-v12"),
+        # A toolchain-named file included by CMakeLists.txt is project code.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v13"),
+        # A helper included by both a toolchain file and project code.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v14"),
+        # if(NOT DEFINED ...) on a differently-cased variable is not a guard.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v15"),
+        # A file that cannot be parsed still fails if it sets flags.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v16"),
+        # ... or if it appends to them.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v18"),
+        # set(CMAKE_CXX_FLAGS_<CONFIG> ...) for a custom configuration.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v17"),
     ]
 
     run_check_for_each_path(

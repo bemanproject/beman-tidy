@@ -268,8 +268,13 @@ class CMakePassiveProjectsCheck(BaseCheck):
     Not reported, because they don't override the user's settings:
     - toolchain files (files named like a toolchain, or used as toolchainFile /
       CMAKE_TOOLCHAIN_FILE in CMake presets) and the CMake files they include,
+      unless project code (a CMakeLists.txt or a file it includes) includes
+      them too,
     - defaults set only when the user gave none, i.e. inside
       if(NOT DEFINED <variable>) or if(NOT <variable>).
+
+    A file that cannot be parsed is scanned line by line instead, without
+    if() guards; a file that cannot be read fails the check.
     """
 
     _FLAGS_VARIABLE_RE = re.compile(r"^CMAKE_CXX_FLAGS(_[A-Z0-9_]+)?$")
@@ -285,8 +290,15 @@ class CMakePassiveProjectsCheck(BaseCheck):
     _TOOLCHAIN_NAME_RE = re.compile(r"toolchain", re.IGNORECASE)
     _PRESET_FILES = ("CMakePresets.json", "CMakeUserPresets.json")
     _LIST_DIR_PREFIX_RE = re.compile(r"^\$\{CMAKE_CURRENT_LIST_DIR\}/?")
-    _SOURCE_DIR_PREFIX_RE = re.compile(
-        r"^\$\{(?:sourceDir|CMAKE_SOURCE_DIR|CMAKE_CURRENT_SOURCE_DIR|PROJECT_SOURCE_DIR)\}/?"
+    _TOP_DIR_PREFIX_RE = re.compile(
+        r"^\$\{(?:sourceDir|CMAKE_SOURCE_DIR|PROJECT_SOURCE_DIR)\}/?"
+    )
+    _CURRENT_SOURCE_DIR_PREFIX_RE = re.compile(r"^\$\{CMAKE_CURRENT_SOURCE_DIR\}/?")
+    # Fallback for files that cannot be parsed: command names are
+    # case-insensitive, variable names are not.
+    _FALLBACK_SET_RE = re.compile(r'^\s*(?i:set)\s*\(\s*"?([A-Za-z0-9_]+)"?(.*)$')
+    _FALLBACK_MODIFY_RE = re.compile(
+        r'^\s*(?i:(string|list))\s*\(\s*([A-Za-z_]+)\s+"?([A-Za-z0-9_]+)"?'
     )
 
     @classmethod
@@ -295,17 +307,29 @@ class CMakePassiveProjectsCheck(BaseCheck):
             cls._FLAGS_VARIABLE_RE.match(name)
         )
 
-    def _parse(self, rel_path):
+    def _read(self, rel_path):
         """
-        Returns the parse tree of a CMake file, or None if it cannot be read or parsed.
+        Returns the content of a CMake file, or None if it cannot be read.
         """
         try:
-            content = (self.repo_path / rel_path).read_text(
+            return (self.repo_path / rel_path).read_text(
                 encoding="utf-8", errors="ignore"
             )
+        except OSError as e:
+            self.log(f"{rel_path}: cannot read CMake file ({e}).")
+            return None
+
+    def _parse(self, rel_path, content):
+        """
+        Returns the parse tree of a CMake file, or None if it cannot be parsed.
+        """
+        try:
             return list(cmake_parser.parser.parse_tree(content, skip_comments=True))
         except Exception as e:
-            self.log(f"{rel_path}: cannot parse CMake file, skipping it ({e}).")
+            self.log(
+                f"{rel_path}: cannot parse CMake file ({e}); "
+                "checking it line by line, without if() guards."
+            )
             return None
 
     @classmethod
@@ -318,20 +342,25 @@ class CMakePassiveProjectsCheck(BaseCheck):
             else:
                 yield from cls._walk(getattr(node, "body", None))
 
-    def _resolve(self, path, base_dir, known):
+    def _resolve(self, path, base_dir, known, in_toolchain):
         """
         Resolves a path from include() or a preset to a known repository-relative
         CMake file, or returns None.
+
+        Relative paths and ${CMAKE_CURRENT_SOURCE_DIR} refer to the current
+        source directory: the top-level one while a toolchain file runs, the
+        including CMakeLists.txt's directory in project code.
         """
-        if self._SOURCE_DIR_PREFIX_RE.match(path):
-            candidates = [Path(self._SOURCE_DIR_PREFIX_RE.sub("", path))]
+        source_dir = Path(".") if in_toolchain else base_dir
+        if self._TOP_DIR_PREFIX_RE.match(path):
+            candidates = [Path(self._TOP_DIR_PREFIX_RE.sub("", path))]
+        elif self._CURRENT_SOURCE_DIR_PREFIX_RE.match(path):
+            candidates = [source_dir / self._CURRENT_SOURCE_DIR_PREFIX_RE.sub("", path)]
         elif self._LIST_DIR_PREFIX_RE.match(path):
             candidates = [base_dir / self._LIST_DIR_PREFIX_RE.sub("", path)]
         else:
-            # A relative include() is relative to the current source directory,
-            # which for a toolchain file is the top-level one; also accept paths
-            # relative to the including file.
-            candidates = [Path(path), base_dir / path]
+            # Also accept paths relative to the including file.
+            candidates = [source_dir / path, base_dir / path]
 
         for candidate in candidates:
             if "${" in str(candidate) or candidate.is_absolute():
@@ -368,28 +397,46 @@ class CMakePassiveProjectsCheck(BaseCheck):
                     paths.append(toolchain)
         return paths
 
-    def _get_toolchain_files(self, cmake_files, trees):
+    def _include_closure(self, roots, trees, known, in_toolchain):
         """
-        Returns the toolchain files and the CMake files they include, transitively.
+        Returns the roots and the known CMake files they include, transitively.
         """
-        known = set(cmake_files)
-        toolchains = {p for p in cmake_files if self._TOOLCHAIN_NAME_RE.search(p.name)}
-        for path in self._get_preset_toolchain_paths():
-            resolved = self._resolve(path, Path("."), known)
-            if resolved is not None:
-                toolchains.add(resolved)
-
-        pending = list(toolchains)
+        reached = set(roots)
+        pending = list(roots)
         while pending:
             current = pending.pop()
             for node in self._walk(trees.get(current)):
                 if not isinstance(node, Include) or not node.args:
                     continue
-                included = self._resolve(node.args[0].value, current.parent, known)
-                if included is not None and included not in toolchains:
-                    toolchains.add(included)
+                included = self._resolve(
+                    node.args[0].value, current.parent, known, in_toolchain
+                )
+                if included is not None and included not in reached:
+                    reached.add(included)
                     pending.append(included)
-        return toolchains
+        return reached
+
+    def _get_toolchain_files(self, cmake_files, trees):
+        """
+        Returns the files that only run as part of a toolchain: the toolchain
+        files and the CMake files they include, minus anything project code
+        (a CMakeLists.txt or a file it includes) also includes.
+        """
+        known = set(cmake_files)
+        toolchains = {p for p in cmake_files if self._TOOLCHAIN_NAME_RE.search(p.name)}
+        for path in self._get_preset_toolchain_paths():
+            resolved = self._resolve(path, Path("."), known, in_toolchain=True)
+            if resolved is not None:
+                toolchains.add(resolved)
+
+        project_roots = {p for p in cmake_files if p.name == "CMakeLists.txt"}
+        project_code = self._include_closure(
+            project_roots, trees, known, in_toolchain=False
+        )
+        toolchain_code = self._include_closure(
+            toolchains, trees, known, in_toolchain=True
+        )
+        return toolchain_code - project_code
 
     @staticmethod
     def _get_default_guarded_variable(if_args):
@@ -453,21 +500,56 @@ class CMakePassiveProjectsCheck(BaseCheck):
                 if variable is not None and variable not in defaulted:
                     yield node.line, variable
 
+    @classmethod
+    def _find_overrides_in_text(cls, content):
+        """
+        Fallback for a file that cannot be parsed: yields (line, variable) for
+        each line that overrides a forbidden variable, ignoring if() guards.
+        """
+        for line_number, line in enumerate(content.splitlines(), start=1):
+            line = line.split("#", 1)[0]
+            match = cls._FALLBACK_SET_RE.match(line)
+            if match:
+                variable, rest = match.group(1), match.group(2).upper().split()
+                if cls._is_forbidden_variable(variable) and not (
+                    "CACHE" in rest and "FORCE" not in rest
+                ):
+                    yield line_number, variable
+                continue
+            match = cls._FALLBACK_MODIFY_RE.match(line)
+            if match:
+                command, mode, variable = match.groups()
+                modes = cls._MODIFY_COMMANDS.get(command.lower(), ())
+                if mode.upper() in modes and cls._is_forbidden_variable(variable):
+                    yield line_number, variable
+
     def check(self):
         ignores = get_ignore_matcher(self.repo_info)
         cmake_files = get_cmake_files(self.repo_path, ignores=ignores)
+
+        all_passed = True
+        contents = {}
         trees = {}
         for rel_path in cmake_files:
-            tree = self._parse(rel_path)
+            content = self._read(rel_path)
+            if content is None:
+                # A file that cannot be read cannot be shown to comply.
+                all_passed = False
+                continue
+            contents[rel_path] = content
+            tree = self._parse(rel_path, content)
             if tree is not None:
                 trees[rel_path] = tree
         toolchains = self._get_toolchain_files(cmake_files, trees)
 
-        all_passed = True
-        for rel_path, tree in trees.items():
+        for rel_path, content in contents.items():
             if rel_path in toolchains:
                 continue
-            for line, variable in self._find_overrides(tree):
+            if rel_path in trees:
+                overrides = self._find_overrides(trees[rel_path])
+            else:
+                overrides = self._find_overrides_in_text(content)
+            for line, variable in overrides:
                 self.log(
                     f"{rel_path}:{line}: CMake must not set {variable}; "
                     "this overrides user compilation flags. "
