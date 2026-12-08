@@ -384,6 +384,10 @@ def test__cmake_no_single_use_vars__valid(repo_info, beman_standard_check_config
         Path(f"{valid_prefix}/valid-no_single_use_vars-v5.txt"),
         # Variables read by name in while(), elseif(), foreach(ZIP_LISTS), string(APPEND)
         Path(f"{valid_prefix}/valid-no_single_use_vars-v6.txt"),
+        # cmake_path() <path-var>, if(DEFINED), file-scope variable read in a function
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v7.txt"),
+        # Repository: second use in an add_subdirectory() scope and in an include()d module
+        Path(f"{valid_prefix}/repo-no_single_use_vars-v1"),
     ]
 
     run_check_for_each_path(
@@ -412,11 +416,29 @@ def test__cmake_no_single_use_vars__invalid(repo_info, beman_standard_check_conf
         Path(f"{invalid_prefix}/invalid-no_single_use_vars-v5.txt"),
         # Bare name in message() is a literal, not a use
         Path(f"{invalid_prefix}/invalid-no_single_use_vars-v6.txt"),
+        # Operand of if(TARGET) and a quoted if() operand are not variable reads
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v7.txt"),
+        # Bracket argument is not expanded
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v8.txt"),
+        # Same local name in two functions, each used once
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v9.txt"),
+        # Repository: the only use is in an add_subdirectory() scope
+        Path(f"{invalid_prefix}/repo-no_single_use_vars-v1"),
     ]
 
     run_check_for_each_path(
         False,
         invalid_cmake_paths,
+        CMakeNoSingleUseVarsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+    # Repository: the second use is in an ignored path, so it does not count
+    repo_info["config"] = {"ignored_paths": ["extras/"]}
+    run_check_for_each_path(
+        False,
+        [Path(f"{invalid_prefix}/repo-no_single_use_vars-v2")],
         CMakeNoSingleUseVarsCheck,
         repo_info,
         beman_standard_check_config,

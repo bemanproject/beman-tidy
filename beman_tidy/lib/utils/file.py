@@ -200,3 +200,29 @@ def get_test_files(repo_path, ignores=None):
     """
     all_cpp_files = get_cpp_files(repo_path, ignores=ignores)
     return [p for p in all_cpp_files if "tests" in p.parts]
+
+
+def get_cmake_files(repo_path, ignores=None):
+    """
+    Get all CMake files in the repository: CMakeLists.txt files and *.cmake modules.
+    """
+    repo_path = Path(repo_path)
+    matcher = _as_matcher(ignores, repo_path)
+
+    matched_files = []
+
+    for root, dirs, files in os.walk(repo_path):
+        rel_root = Path(root).relative_to(repo_path)
+
+        for d in list(dirs):
+            d_path = rel_root / d
+            if matcher.is_ignored(d_path, is_dir=True):
+                dirs.remove(d)
+
+        for f in files:
+            f_path = rel_root / f
+            if f_path.name == "CMakeLists.txt" or f_path.suffix == ".cmake":
+                if not matcher.is_ignored(f_path, is_dir=False):
+                    matched_files.append(f_path)
+
+    return sorted(list(set(matched_files)))

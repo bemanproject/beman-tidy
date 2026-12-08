@@ -3,15 +3,19 @@
 
 from abc import ABC
 from collections.abc import Iterable
+from pathlib import Path
 import re
 
 import cmake_parser
 from cmake_parser.ast import AstNode, Command, If, Option
+from cmake_parser.error import CMakeError
 
 from beman_tidy.lib.utils.cmake import (
     cmake_build_skip_subdir_option_pattern,
     cmake_has_unguarded_subdirectory,
 )
+from beman_tidy.lib.utils.config import get_ignore_matcher
+from beman_tidy.lib.utils.file import get_cmake_files
 
 from ..system.registry import register_beman_standard_check
 from ..base.file_base_check import FileBaseCheck
@@ -495,19 +499,54 @@ class CMakeNoSingleUseVarsCheck(CMakeBaseCheck):
         values = [arg.value for arg in args[1:]]
         return "CACHE" in values or (values and values[-1] == "PARENT_SCOPE")
 
-    @staticmethod
-    def _bare_name_reads(command):
+    # Condition operators whose operand is a name of something other than a
+    # variable (a command, policy, target, test or file).
+    _NON_VARIABLE_UNARY_OPERATORS = {
+        "COMMAND", "POLICY", "TARGET", "TEST", "EXISTS", "IS_READABLE",
+        "IS_WRITABLE", "IS_EXECUTABLE", "IS_DIRECTORY", "IS_SYMLINK", "IS_ABSOLUTE",
+    }
+
+    @classmethod
+    def _condition_reads(cls, args):
+        """
+        Return the condition operands that CMake may read as variable names.
+        Quoted and bracket arguments are never dereferenced (policy CMP0054),
+        nor are the operands of TARGET, COMMAND, EXISTS and the like, the regex
+        of MATCHES, or the files of IS_NEWER_THAN.
+        """
+        def raw_value(index):
+            if 0 <= index < len(args) and args[index].kind == "RAW":
+                return args[index].value
+            return None
+
+        reads = []
+        for i, arg in enumerate(args):
+            if arg.kind != "RAW":
+                continue
+            previous = raw_value(i - 1)
+            if (
+                previous in cls._NON_VARIABLE_UNARY_OPERATORS
+                or previous in ("MATCHES", "IS_NEWER_THAN")
+                or raw_value(i + 1) == "IS_NEWER_THAN"
+            ):
+                continue
+            reads.append(arg.value)
+        return reads
+
+    @classmethod
+    def _bare_name_reads(cls, command):
         """
         Return the arguments of command that CMake reads as variable names
         without '${}': conditions of if() / elseif() / while(), the lists of
-        foreach(... IN LISTS | ZIP_LISTS ...), the <list> of list() and the
-        <var> of string(APPEND | PREPEND). Other bare arguments are literals.
+        foreach(... IN LISTS | ZIP_LISTS ...), the <list> of list(), the <var> of
+        string(APPEND | PREPEND) and the <path-var> of cmake_path(). Other bare
+        arguments are literals.
         """
         identifier = command.identifier.lower()
         args = [arg.value for arg in command.args]
 
         if identifier in ("if", "elseif", "while"):
-            return args
+            return cls._condition_reads(command.args)
         if identifier == "foreach":
             reads, in_lists = [], False
             for arg in args[1:]:
@@ -522,45 +561,123 @@ class CMakeNoSingleUseVarsCheck(CMakeBaseCheck):
             return [args[1]]
         if identifier == "string" and len(args) >= 2 and args[0] in ("APPEND", "PREPEND"):
             return [args[1]]
+        # Every cmake_path() subcommand but COMPARE and CONVERT (which take
+        # strings) and SET (which assigns) reads <path-var>.
+        if (
+            identifier == "cmake_path"
+            and len(args) >= 2
+            and args[0] not in ("COMPARE", "CONVERT", "SET")
+        ):
+            return [args[1]]
         return []
 
     @classmethod
     def _count_references(cls, commands, var_name):
         """
-        Count the uses of var_name: '${var_name}' expansions anywhere, plus bare
-        names where CMake reads a variable by name (see _bare_name_reads).
-        Comments are not counted.
+        Count the uses of var_name: '${var_name}' expansions in unquoted and
+        quoted arguments, plus bare names where CMake reads a variable by name
+        (see _bare_name_reads). Comments and bracket arguments, which CMake
+        does not expand, are not counted.
         """
         expansion = re.compile(r"\$\{" + re.escape(var_name) + r"\}")
         references = 0
         for command in commands:
             for arg in command.args:
-                references += len(expansion.findall(arg.value))
+                if arg.kind != "BRACKETED":
+                    references += len(expansion.findall(arg.value))
             references += cls._bare_name_reads(command).count(var_name)
         return references
+
+    @staticmethod
+    def _split_function_scopes(commands):
+        """
+        Split commands into those of the file scope and the body of each
+        function(), which runs in a variable scope of its own. Macro bodies run
+        in their caller's scope, so they stay in the file scope.
+        """
+        file_scope, function_scopes, depth = [], [], 0
+        for command in commands:
+            identifier = command.identifier.lower()
+            if identifier == "function":
+                if depth == 0:
+                    function_scopes.append([])
+                depth += 1
+                continue
+            if identifier == "endfunction" and depth > 0:
+                depth -= 1
+                continue
+            (function_scopes[-1] if depth else file_scope).append(command)
+        return file_scope, function_scopes
+
+    @classmethod
+    def _single_use_vars(cls, scope_commands, reference_commands):
+        """
+        Return the variables set exactly once in scope_commands (a plain set(),
+        without CACHE or PARENT_SCOPE) and used exactly once in reference_commands.
+        """
+        set_counts = {}
+        for command in scope_commands:
+            if command.identifier.lower() != "set" or len(command.args) < 2:
+                continue
+            if cls._sets_cache_or_parent_scope(command.args):
+                continue
+            var_name = command.args[0].value
+            set_counts[var_name] = set_counts.get(var_name, 0) + 1
+
+        return [
+            var_name
+            for var_name, count in set_counts.items()
+            # A variable set more than once is not a simple named constant.
+            if count == 1
+            and not cls._is_implicitly_consumed(var_name)
+            and cls._count_references(reference_commands, var_name) == 1
+        ]
+
+    def _other_cmake_commands(self):
+        """
+        Return the commands of the repository's other CMake files.
+
+        A variable set in the top-level CMakeLists.txt is also visible in every
+        add_subdirectory() scope and in include()d files, so its references there
+        count too. Ignored paths are skipped. A CMakeLists.txt that is not the
+        repository's top-level file has no such files to scan.
+        """
+        root_cmake = Path("CMakeLists.txt")
+        if self.path.resolve() != (self.repo_path / root_cmake).resolve():
+            return []
+
+        commands = []
+        ignores = get_ignore_matcher(self.repo_info)
+        for relative_path in get_cmake_files(self.repo_path, ignores=ignores):
+            if relative_path == root_cmake:
+                continue
+            try:
+                content = (self.repo_path / relative_path).read_text(encoding="utf-8")
+                commands.extend(
+                    item
+                    for item in cmake_parser.parser.parse_raw(content, skip_comments=True)
+                    if isinstance(item, Command)
+                )
+            except (OSError, UnicodeDecodeError, CMakeError):
+                # A file that cannot be read or parsed adds no references.
+                continue
+        return commands
 
     def check(self):
         commands = [
             item for item in self.get_cmake_parse_raw() if isinstance(item, Command)
         ]
+        file_scope, function_scopes = self._split_function_scopes(commands)
 
-        set_counts = {}
-        for command in commands:
-            if command.identifier.lower() != "set" or len(command.args) < 2:
-                continue
-            if self._sets_cache_or_parent_scope(command.args):
-                continue
-            var_name = command.args[0].value
-            set_counts[var_name] = set_counts.get(var_name, 0) + 1
-
-        single_use_vars = [
-            var_name
-            for var_name, count in set_counts.items()
-            # A variable set more than once is not a simple named constant.
-            if count == 1
-            and not self._is_implicitly_consumed(var_name)
-            and self._count_references(commands, var_name) == 1
-        ]
+        # File-scope variables are visible in function bodies and in the other
+        # CMake files; a function's locals are visible only in its body.
+        single_use_vars = self._single_use_vars(
+            file_scope, commands + self._other_cmake_commands()
+        )
+        for body in function_scopes:
+            for var_name in self._single_use_vars(body, body):
+                if var_name not in single_use_vars:
+                    single_use_vars.append(var_name)
 
         if single_use_vars:
             self.log(
