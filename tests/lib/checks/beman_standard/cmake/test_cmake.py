@@ -97,6 +97,8 @@ def test__cmake_use_find_package__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/repo-exemplar-v8/"),
         # FetchContent of the mpark/wg21 paper framework in the root papers/
         Path(f"{valid_prefix}/repo-exemplar-v9/"),
+        # ExternalProject_Add / FetchContent_Populate calls that do not download
+        Path(f"{valid_prefix}/repo-exemplar-v10/"),
     ]
 
     run_check_for_each_path(
@@ -130,6 +132,8 @@ def test__cmake_use_find_package__invalid(repo_info, beman_standard_check_config
         Path(f"{invalid_prefix}/repo-exemplar-v7/"),
         # src/beman/exemplar/CMakeLists.txt uses FetchContent_Declare
         Path(f"{invalid_prefix}/repo-exemplar-v8/"),
+        # Root CMakeLists.txt downloads with FetchContent_Populate directly
+        Path(f"{invalid_prefix}/repo-exemplar-v9/"),
     ]
 
     run_check_for_each_path(

@@ -226,8 +226,8 @@ _USE_FIND_PACKAGE_DOC = (
 # the mpark/wg21 paper framework) rather than project CMake code.
 _EXCLUDED_ROOT_DIRS = {"infra", "cmake", "papers"}
 
-# ExternalProject_Add options that make it download the external project.
-_EXTERNAL_PROJECT_DOWNLOAD_OPTIONS = {
+# ExternalProject_Add / FetchContent_Populate options that download content.
+_DOWNLOAD_OPTIONS = {
     "URL",
     "GIT_REPOSITORY",
     "SVN_REPOSITORY",
@@ -236,33 +236,43 @@ _EXTERNAL_PROJECT_DOWNLOAD_OPTIONS = {
 }
 
 
-def _external_project_downloads(command):
+def _command_options(command):
     """
-    Return True if an ExternalProject_Add() call downloads its project, i.e. it
-    has a URL or repository option, or a non-empty DOWNLOAD_COMMAND.
+    Return the argument values of a command after its first argument (the
+    target or content name), without the comments the parser keeps inside
+    argument lists.
     """
-    values = [arg.value for arg in command.args]
-    for index, value in enumerate(values):
-        if value in _EXTERNAL_PROJECT_DOWNLOAD_OPTIONS:
-            return True
-        if value == "DOWNLOAD_COMMAND" and index + 1 < len(values) and values[index + 1]:
-            return True
-    return False
+    values = [arg.value for arg in command.args if getattr(arg, "kind", None) != "COMMENT"]
+    return values[1:]
+
+
+def _options_download(options):
+    """
+    Return True if ExternalProject_Add or FetchContent_Populate options make it
+    download content. An explicit DOWNLOAD_COMMAND decides: an empty one
+    disables the download even if a URL or repository is given.
+    """
+    if "DOWNLOAD_COMMAND" in options:
+        index = options.index("DOWNLOAD_COMMAND")
+        return index + 1 < len(options) and options[index + 1] != ""
+    return any(option in _DOWNLOAD_OPTIONS for option in options)
 
 
 def _find_dependency_fetch(content):
     """
     Return the name of the first command in content that fetches a dependency
-    without find_package (FetchContent_Declare, or ExternalProject_Add with a
-    download step), or None.
+    without find_package (FetchContent_Declare, or ExternalProject_Add or
+    FetchContent_Populate with a download step), or None.
     """
     ast = cmake_parser.parser.parse_raw(content, skip_comments=True)
     for item in ast:
         identifier = getattr(item, "identifier", "").lower()
         if identifier == "fetchcontent_declare":
             return "FetchContent_Declare"
-        if identifier == "externalproject_add" and _external_project_downloads(item):
+        if identifier == "externalproject_add" and _options_download(_command_options(item)):
             return "ExternalProject_Add"
+        if identifier == "fetchcontent_populate" and _options_download(_command_options(item)):
+            return "FetchContent_Populate"
     return None
 
 
