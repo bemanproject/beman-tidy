@@ -265,8 +265,8 @@ class CMakePassiveProjectsCheck(BaseCheck):
     CMAKE_CXX_STANDARD, CMAKE_CXX_STANDARD_REQUIRED, CMAKE_CXX_EXTENSIONS,
     CMAKE_POSITION_INDEPENDENT_CODE and CMAKE_INTERPROCEDURAL_OPTIMIZATION*.
     It reports set() of such a variable (unless it is a CACHE entry without
-    FORCE, which keeps the user's value), and string()/list() calls that
-    append to or prepend to it.
+    FORCE, which keeps the user's value), and string()/list() calls that write
+    to it, such as string(APPEND), string(REPLACE) or list(REMOVE_ITEM).
 
     Directory-level add_compile_options() / add_compile_definitions() are not
     checked yet.
@@ -277,7 +277,8 @@ class CMakePassiveProjectsCheck(BaseCheck):
       unless project code (a CMakeLists.txt or a file it includes) includes
       them too,
     - defaults set only when the user gave none, i.e. inside
-      if(NOT DEFINED <variable>) or if(NOT <variable>).
+      if(NOT DEFINED <variable>), or if(NOT <variable>) for settings that are
+      not booleans (for booleans it also runs when the user chose OFF).
 
     A file that cannot be parsed is scanned line by line instead, without
     if() guards; a file that cannot be read fails the check.
@@ -295,10 +296,44 @@ class CMakePassiveProjectsCheck(BaseCheck):
         "CMAKE_CXX_EXTENSIONS",
         "CMAKE_POSITION_INDEPENDENT_CODE",
     )
-    _MODIFY_COMMANDS = {
-        "string": ("APPEND", "PREPEND"),
-        "list": ("APPEND", "PREPEND", "INSERT", "REMOVE_ITEM", "TRANSFORM"),
+    # Boolean settings: if(NOT <variable>) also runs when the user set them
+    # OFF, so only if(NOT DEFINED <variable>) guards a default for them.
+    _BOOLEAN_VARIABLE_RE = re.compile(
+        r"^CMAKE_(?:CXX_STANDARD_REQUIRED|CXX_EXTENSIONS|POSITION_INDEPENDENT_CODE"
+        r"|INTERPROCEDURAL_OPTIMIZATION(?:_[A-Z0-9_]+)?)$"
+    )
+    # Index of the output variable of string(<mode> ...) and
+    # string(REGEX <mode> ...) calls.
+    _STRING_OUTPUT_INDEX = {
+        "APPEND": 1,
+        "PREPEND": 1,
+        "CONCAT": 1,
+        "JOIN": 2,
+        "TOLOWER": 2,
+        "TOUPPER": 2,
+        "STRIP": 2,
+        "GENEX_STRIP": 2,
+        "CONFIGURE": 2,
+        "REPEAT": 3,
+        "REPLACE": 3,
+        "SUBSTRING": 4,
     }
+    _STRING_REGEX_OUTPUT_INDEX = {"MATCH": 3, "MATCHALL": 3, "REPLACE": 4}
+    # list(<mode> <list> ...) calls that modify <list> in place.
+    _LIST_MODIFY_MODES = (
+        "APPEND",
+        "PREPEND",
+        "INSERT",
+        "REMOVE_ITEM",
+        "REMOVE_AT",
+        "REMOVE_DUPLICATES",
+        "FILTER",
+        "TRANSFORM",
+        "REVERSE",
+        "SORT",
+        "POP_BACK",
+        "POP_FRONT",
+    )
     _TOOLCHAIN_NAME_RE = re.compile(r"toolchain", re.IGNORECASE)
     _PRESET_FILES = ("CMakePresets.json", "CMakeUserPresets.json")
     _LIST_DIR_PREFIX_RE = re.compile(r"^\$\{CMAKE_CURRENT_LIST_DIR\}/?")
@@ -306,12 +341,11 @@ class CMakePassiveProjectsCheck(BaseCheck):
         r"^\$\{(?:sourceDir|CMAKE_SOURCE_DIR|PROJECT_SOURCE_DIR)\}/?"
     )
     _CURRENT_SOURCE_DIR_PREFIX_RE = re.compile(r"^\$\{CMAKE_CURRENT_SOURCE_DIR\}/?")
-    # Fallback for files that cannot be parsed: command names are
-    # case-insensitive, variable names are not.
-    _FALLBACK_SET_RE = re.compile(r'^\s*(?i:set)\s*\(\s*"?([A-Za-z0-9_]+)"?(.*)$')
-    _FALLBACK_MODIFY_RE = re.compile(
-        r'^\s*(?i:(string|list))\s*\(\s*([A-Za-z_]+)\s+"?([A-Za-z0-9_]+)"?'
-    )
+    # Fallback for files that cannot be parsed: a command starts a line, and
+    # its arguments are quoted strings, parentheses or unquoted words; "#"
+    # outside a quoted string starts a comment.
+    _FALLBACK_COMMAND_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+    _FALLBACK_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|#.*|[()]|[^\s()"#]+')
 
     @classmethod
     def _is_forbidden_variable(cls, name):
@@ -354,25 +388,26 @@ class CMakePassiveProjectsCheck(BaseCheck):
             else:
                 yield from cls._walk(getattr(node, "body", None))
 
-    def _resolve(self, path, base_dir, known, in_toolchain):
+    def _resolve(self, path, list_dir, source_dir, known):
         """
         Resolves a path from include() or a preset to a known repository-relative
         CMake file, or returns None.
 
-        Relative paths and ${CMAKE_CURRENT_SOURCE_DIR} refer to the current
-        source directory: the top-level one while a toolchain file runs, the
-        including CMakeLists.txt's directory in project code.
+        list_dir is the directory of the file being processed. Relative paths
+        and ${CMAKE_CURRENT_SOURCE_DIR} refer to source_dir, the current source
+        directory: the top-level one while a toolchain file runs, the directory
+        of the CMakeLists.txt that (transitively) includes the file in project
+        code.
         """
-        source_dir = Path(".") if in_toolchain else base_dir
         if self._TOP_DIR_PREFIX_RE.match(path):
             candidates = [Path(self._TOP_DIR_PREFIX_RE.sub("", path))]
         elif self._CURRENT_SOURCE_DIR_PREFIX_RE.match(path):
             candidates = [source_dir / self._CURRENT_SOURCE_DIR_PREFIX_RE.sub("", path)]
         elif self._LIST_DIR_PREFIX_RE.match(path):
-            candidates = [base_dir / self._LIST_DIR_PREFIX_RE.sub("", path)]
+            candidates = [list_dir / self._LIST_DIR_PREFIX_RE.sub("", path)]
         else:
             # Also accept paths relative to the including file.
-            candidates = [source_dir / path, base_dir / path]
+            candidates = [source_dir / path, list_dir / path]
 
         for candidate in candidates:
             if "${" in str(candidate) or candidate.is_absolute():
@@ -409,24 +444,27 @@ class CMakePassiveProjectsCheck(BaseCheck):
                     paths.append(toolchain)
         return paths
 
-    def _include_closure(self, roots, trees, known, in_toolchain):
+    def _include_closure(self, roots, trees, known):
         """
-        Returns the roots and the known CMake files they include, transitively.
+        Returns the root files and the known CMake files they include,
+        transitively. roots holds (file, source directory) pairs; an included
+        file runs in the source directory of the file that includes it, so a
+        file reached from several source directories is followed from each.
         """
-        reached = set(roots)
-        pending = list(roots)
+        visited = set(roots)
+        pending = sorted(roots)
         while pending:
-            current = pending.pop()
+            current, source_dir = pending.pop()
             for node in self._walk(trees.get(current)):
                 if not isinstance(node, Include) or not node.args:
                     continue
                 included = self._resolve(
-                    node.args[0].value, current.parent, known, in_toolchain
+                    node.args[0].value, current.parent, source_dir, known
                 )
-                if included is not None and included not in reached:
-                    reached.add(included)
-                    pending.append(included)
-        return reached
+                if included is not None and (included, source_dir) not in visited:
+                    visited.add((included, source_dir))
+                    pending.append((included, source_dir))
+        return {path for path, _ in visited}
 
     def _get_toolchain_files(self, cmake_files, trees):
         """
@@ -437,24 +475,25 @@ class CMakePassiveProjectsCheck(BaseCheck):
         known = set(cmake_files)
         toolchains = {p for p in cmake_files if self._TOOLCHAIN_NAME_RE.search(p.name)}
         for path in self._get_preset_toolchain_paths():
-            resolved = self._resolve(path, Path("."), known, in_toolchain=True)
+            resolved = self._resolve(path, Path("."), Path("."), known)
             if resolved is not None:
                 toolchains.add(resolved)
 
-        project_roots = {p for p in cmake_files if p.name == "CMakeLists.txt"}
-        project_code = self._include_closure(
-            project_roots, trees, known, in_toolchain=False
-        )
+        project_roots = {
+            (p, p.parent) for p in cmake_files if p.name == "CMakeLists.txt"
+        }
+        project_code = self._include_closure(project_roots, trees, known)
         toolchain_code = self._include_closure(
-            toolchains, trees, known, in_toolchain=True
+            {(p, Path(".")) for p in toolchains}, trees, known
         )
         return toolchain_code - project_code
 
-    @staticmethod
-    def _get_default_guarded_variable(if_args):
+    @classmethod
+    def _get_default_guarded_variable(cls, if_args):
         """
-        Returns <variable> for if(NOT DEFINED <variable>) and if(NOT <variable>),
-        whose body only sets a default, or None.
+        Returns <variable> for if(NOT DEFINED <variable>) and, unless <variable>
+        is a boolean setting, if(NOT <variable>): their body only sets a
+        default. Returns None otherwise.
         """
         values = [arg.value for arg in if_args or []]
         if (
@@ -463,8 +502,54 @@ class CMakePassiveProjectsCheck(BaseCheck):
             and values[1].upper() == "DEFINED"
         ):
             return values[2]
-        if len(values) == 2 and values[0].upper() == "NOT":
+        if (
+            len(values) == 2
+            and values[0].upper() == "NOT"
+            and not cls._BOOLEAN_VARIABLE_RE.match(values[1])
+        ):
             return values[1]
+        return None
+
+    @classmethod
+    def _get_written_variable(cls, command, args):
+        """
+        Returns the variable that a string() or list() call writes, or None.
+        """
+        upper_args = [arg.upper() for arg in args]
+        if command == "string" and upper_args:
+            if upper_args[0] == "REGEX" and len(upper_args) > 1:
+                index = cls._STRING_REGEX_OUTPUT_INDEX.get(upper_args[1])
+            else:
+                index = cls._STRING_OUTPUT_INDEX.get(upper_args[0])
+            if index is not None and index < len(args):
+                return args[index]
+        if command == "list" and len(args) >= 2:
+            if upper_args[0] not in cls._LIST_MODIFY_MODES:
+                return None
+            if upper_args[0] == "TRANSFORM" and "OUTPUT_VARIABLE" in upper_args:
+                # The result goes to OUTPUT_VARIABLE; <list> is unchanged.
+                index = upper_args.index("OUTPUT_VARIABLE") + 1
+                return args[index] if index < len(args) else None
+            return args[1]
+        return None
+
+    @classmethod
+    def _get_overridden_variable_from_args(cls, command, args):
+        """
+        Returns the forbidden variable that a set(), string() or list() call
+        with these arguments overrides, or None.
+        """
+        if command == "set":
+            if not args or not cls._is_forbidden_variable(args[0]):
+                return None
+            upper_args = [arg.upper() for arg in args[1:]]
+            if "CACHE" in upper_args and "FORCE" not in upper_args:
+                # A cache entry without FORCE never replaces the user's value.
+                return None
+            return args[0]
+        variable = cls._get_written_variable(command, args)
+        if variable is not None and cls._is_forbidden_variable(variable):
+            return variable
         return None
 
     @classmethod
@@ -475,19 +560,8 @@ class CMakePassiveProjectsCheck(BaseCheck):
         """
         args = [arg.value for arg in node.args or []]
         if isinstance(node, Set):
-            if not args or not cls._is_forbidden_variable(args[0]):
-                return None
-            upper_args = [arg.upper() for arg in args[1:]]
-            if "CACHE" in upper_args and "FORCE" not in upper_args:
-                # A cache entry without FORCE never replaces the user's value.
-                return None
-            return args[0]
-        if isinstance(node, Command):
-            modes = cls._MODIFY_COMMANDS.get(node.identifier.lower())
-            if modes and len(args) >= 2 and args[0].upper() in modes:
-                if cls._is_forbidden_variable(args[1]):
-                    return args[1]
-        return None
+            return cls._get_overridden_variable_from_args("set", args)
+        return cls._get_overridden_variable_from_args(node.identifier.lower(), args)
 
     @classmethod
     def _find_overrides(cls, nodes, defaulted=frozenset()):
@@ -518,22 +592,43 @@ class CMakePassiveProjectsCheck(BaseCheck):
         Fallback for a file that cannot be parsed: yields (line, variable) for
         each line that overrides a forbidden variable, ignoring if() guards.
         """
-        for line_number, line in enumerate(content.splitlines(), start=1):
-            line = line.split("#", 1)[0]
-            match = cls._FALLBACK_SET_RE.match(line)
-            if match:
-                variable, rest = match.group(1), match.group(2).upper().split()
-                if cls._is_forbidden_variable(variable) and not (
-                    "CACHE" in rest and "FORCE" not in rest
-                ):
-                    yield line_number, variable
+        lines = content.splitlines()
+        for index, line in enumerate(lines):
+            match = cls._FALLBACK_COMMAND_RE.match(line)
+            if not match or match.group(1).lower() not in ("set", "string", "list"):
                 continue
-            match = cls._FALLBACK_MODIFY_RE.match(line)
-            if match:
-                command, mode, variable = match.groups()
-                modes = cls._MODIFY_COMMANDS.get(command.lower(), ())
-                if mode.upper() in modes and cls._is_forbidden_variable(variable):
-                    yield line_number, variable
+            args = cls._get_fallback_args(lines, index, line[match.end() :])
+            variable = cls._get_overridden_variable_from_args(
+                match.group(1).lower(), args
+            )
+            if variable is not None:
+                yield index + 1, variable
+
+    @classmethod
+    def _get_fallback_args(cls, lines, index, text):
+        """
+        Returns the arguments of the command that starts on lines[index], whose
+        text after "(" is text. Arguments continue on the next lines until the
+        closing parenthesis or a line that starts another command.
+        """
+        args = []
+        depth = 0
+        while True:
+            for token in cls._FALLBACK_TOKEN_RE.findall(text):
+                if token.startswith("#"):
+                    break
+                if token == "(":
+                    depth += 1
+                elif token == ")":
+                    if depth == 0:
+                        return args
+                    depth -= 1
+                else:
+                    args.append(token[1:-1] if token.startswith('"') else token)
+            index += 1
+            if index >= len(lines) or cls._FALLBACK_COMMAND_RE.match(lines[index]):
+                return args
+            text = lines[index]
 
     def check(self):
         ignores = get_ignore_matcher(self.repo_info)

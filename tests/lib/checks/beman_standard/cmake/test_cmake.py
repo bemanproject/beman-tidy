@@ -392,6 +392,9 @@ def test__cmake_passive_projects__valid(repo_info, beman_standard_check_config):
         # Linker flags, CMAKE_POSITION_INDEPENDENT_CODE and
         # CMAKE_INTERPROCEDURAL_OPTIMIZATION set only as defaults.
         Path(f"{valid_prefix}/passive_projects-v10"),
+        # string()/list() calls that only read the flags into another variable,
+        # and a CACHE entry without FORCE, in a parsed and an unparseable file.
+        Path(f"{valid_prefix}/passive_projects-v11"),
     ]
 
     run_check_for_each_path(
@@ -461,6 +464,22 @@ def test__cmake_passive_projects__invalid(repo_info, beman_standard_check_config
         Path(f"{invalid_prefix}/invalid-passive_projects-v25"),
         # set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_<CONFIG> ON)
         Path(f"{invalid_prefix}/invalid-passive_projects-v26"),
+        # ${CMAKE_CURRENT_SOURCE_DIR} in a file included from cmake/ is the
+        # top-level source directory, so the toolchain-named file is project code.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v27"),
+        # ... also when the helper is included from another source directory too.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v28"),
+        # if(NOT <boolean>) also runs when the user set it OFF.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v29"),
+        Path(f"{invalid_prefix}/invalid-passive_projects-v30"),
+        # string(REPLACE ...) and string(REGEX REPLACE ...) into the flags.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v31"),
+        Path(f"{invalid_prefix}/invalid-passive_projects-v32"),
+        # ... and string(REPLACE ...) over two lines, with a quoted output
+        # variable, in an unparseable file.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v33"),
+        # CACHE ... FORCE) in an unparseable file.
+        Path(f"{invalid_prefix}/invalid-passive_projects-v34"),
     ]
 
     run_check_for_each_path(
