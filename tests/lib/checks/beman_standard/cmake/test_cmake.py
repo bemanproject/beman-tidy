@@ -374,6 +374,8 @@ def test__cmake_avoid_passthroughs__valid(repo_info, beman_standard_check_config
         Path(f"{valid_prefix}/CMakeLists-v1.txt"),
         # Commented-out shallow add_subdirectory(src) is ignored
         Path(f"{valid_prefix}/valid-avoid_passthroughs-v1.txt"),
+        # Unparsable tests/CMakeLists.txt and non-UTF-8 examples/CMakeLists.txt do not crash
+        Path(f"{valid_prefix}/valid-avoid_passthroughs-repo-v2/"),
     ]
 
     run_check_for_each_path(
@@ -415,6 +417,8 @@ def test__cmake_avoid_passthroughs__invalid(repo_info, beman_standard_check_conf
         Path(f"{invalid_prefix}/invalid-avoid_passthroughs-repo-v1/"),
         # Repository with tests/CMakeLists.txt containing only ADD_SUBDIRECTORY(beman/exemplar)
         Path(f"{invalid_prefix}/invalid-avoid_passthroughs-repo-v2/"),
+        # Repository with a non-UTF-8 examples/CMakeLists.txt containing only add_subdirectory()
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-repo-v3/"),
     ]
 
     run_check_for_each_path(

@@ -557,8 +557,20 @@ class CMakeAvoidPassthroughsCheck(CMakeBaseCheck):
             if path == root_cmakelists:
                 continue
 
-            ast = cmake_parser.parser.parse_raw(path.read_text(), skip_comments=True)
-            if self._is_single_add_subdirectory(_commands(ast)):
+            display_path = normalize_path_for_display(path, self.repo_path)
+            try:
+                content = path.read_text(encoding="utf-8", errors="replace")
+                # parse_raw() is lazy: materialize it here so parse errors are caught.
+                commands = _commands(cmake_parser.parser.parse_raw(content, skip_comments=True))
+            except (OSError, cmake_parser.error.CMakeParseError):
+                self.log(
+                    f"Unable to read or parse '{display_path}'; skipping it. "
+                    "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakeavoid_passthroughs "
+                    "for more information."
+                )
+                continue
+
+            if self._is_single_add_subdirectory(commands):
                 passthrough_files.append(path)
 
         return passthrough_files
