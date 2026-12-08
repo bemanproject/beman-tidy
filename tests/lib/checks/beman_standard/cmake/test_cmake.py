@@ -379,6 +379,8 @@ def test__cmake_implicit_defaults__valid(repo_info, beman_standard_check_config)
         Path(f"{valid_prefix}/valid-implicit_defaults-v3.txt"),
         # Literal paths, generic fallbacks, shared and unknown targets
         Path(f"{valid_prefix}/valid-implicit_defaults-v4.txt"),
+        # Module libraries, bundles, single DLL artifacts, header properties
+        Path(f"{valid_prefix}/valid-implicit_defaults-v5.txt"),
     ]
 
     run_check_for_each_path(
@@ -403,6 +405,8 @@ def test__cmake_implicit_defaults__invalid(repo_info, beman_standard_check_confi
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v4.txt"),
         # Header file set with a custom name
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v5.txt"),
+        # File set extended without TYPE, shared library with all defaults
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v6.txt"),
     ]
 
     run_check_for_each_path(
@@ -426,6 +430,7 @@ def test__cmake_implicit_defaults__fix_inplace(
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v3.txt"),
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v4.txt"),
         Path(f"{invalid_prefix}/invalid-implicit_defaults-v5.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v6.txt"),
     ]
 
     run_fix_inplace_for_each_file_path(

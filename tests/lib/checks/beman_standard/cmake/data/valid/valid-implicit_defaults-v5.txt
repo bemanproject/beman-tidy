@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+cmake_minimum_required(VERSION 3.30...4.3)
+
+project(
+    beman.exemplar
+    DESCRIPTION "A Beman Library Exemplar"
+    LANGUAGES CXX
+    VERSION 0.1.0
+)
+
+add_library(beman.exemplar STATIC)
+add_library(beman::exemplar ALIAS beman.exemplar)
+set_target_properties(
+    beman.exemplar
+    PROPERTIES PUBLIC_HEADER include/beman/exemplar/identity.hpp
+)
+add_library(beman.exemplar.plugin MODULE)
+add_library(beman.exemplar.shared SHARED)
+add_executable(beman.exemplar.app WIN32 MACOSX_BUNDLE)
+
+include(GNUInstallDirs)
+
+# Module libraries need a LIBRARY destination.
+install(TARGETS beman.exemplar.plugin LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
+# Bundles need a destination, wherever MACOSX_BUNDLE appears.
+install(TARGETS beman.exemplar.app DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# On DLL platforms an ARCHIVE destination alone skips the DLL.
+install(TARGETS beman.exemplar.shared ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
+# On DLL platforms a RUNTIME destination alone skips the import library.
+install(TARGETS beman.exemplar.shared RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# The kind of a target defined elsewhere is not known.
+install(TARGETS ${BEMAN_EXEMPLAR_TARGET} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
+# The PUBLIC_HEADER property headers also use the generic DESTINATION.
+install(TARGETS beman.exemplar DESTINATION ${CMAKE_INSTALL_LIBDIR})
