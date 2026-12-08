@@ -397,9 +397,10 @@ class CMakeConfigCheck(CMakeBaseCheck):
 
     Commands are evaluated in order, on a best-effort basis: variables from project(),
     set(), unset() and option() are resolved as they are at each command, function and
-    macro bodies count only where they are called, and if() branches are skipped only
-    when the condition is a constant (e.g. if(FALSE)). Other conditions are not
-    evaluated, so commands in all of their branches count.
+    macro bodies count only where they are called (with their parameters bound to the
+    call arguments), and if() branches and while() bodies are skipped only when the
+    condition is a constant (e.g. if(FALSE)). Other conditions are not evaluated, so
+    commands in all of their branches count. EXPORT_NAME is checked at its final value.
     """
 
     _VARIABLE_REFERENCE = re.compile(r"\$\{([A-Za-z0-9_.+-]+)\}")
@@ -441,6 +442,17 @@ class CMakeConfigCheck(CMakeBaseCheck):
         "NAMELINK_ONLY",
         "NAMELINK_SKIP",
     }
+    # Keywords that end the file list of install(FILES ...).
+    _INSTALL_FILES_KEYWORDS = {
+        "TYPE",
+        "DESTINATION",
+        "PERMISSIONS",
+        "CONFIGURATIONS",
+        "COMPONENT",
+        "RENAME",
+        "OPTIONAL",
+        "EXCLUDE_FROM_ALL",
+    }
     # Constants that make if(<constant>) always true or always false.
     _TRUE_CONSTANTS = {"1", "ON", "YES", "TRUE", "Y"}
     _FALSE_CONSTANTS = {"0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND", ""}
@@ -452,7 +464,8 @@ class CMakeConfigCheck(CMakeBaseCheck):
             self.calls_beman_install_library = False
             self.export_sets = set()
             self.namespaced_export_sets = set()
-            self.has_export_name = False
+            # The last EXPORT_NAME set on <library_name>; CMake uses the final value.
+            self.export_name = None
             self.installs_config_file = False
 
     def __init__(self, repo_info, beman_standard_check_config):
@@ -467,7 +480,7 @@ class CMakeConfigCheck(CMakeBaseCheck):
 
         if (
             state.export_sets & state.namespaced_export_sets
-            and state.has_export_name
+            and state.export_name == self.short_name
             and state.installs_config_file
         ):
             return True
@@ -513,7 +526,13 @@ class CMakeConfigCheck(CMakeBaseCheck):
                     self._walk(node.if_false or [], variables, functions, state, depth)
                 continue
 
-            if isinstance(node, (ForEach, While, Block)):
+            if isinstance(node, While):
+                # A while() body never runs if its condition is constantly false.
+                if self._constant_condition(node.args, variables) is not False:
+                    self._walk(node.body or [], variables, functions, state, depth)
+                continue
+
+            if isinstance(node, (ForEach, Block)):
                 self._walk(node.body or [], variables, functions, state, depth)
                 continue
 
@@ -526,12 +545,48 @@ class CMakeConfigCheck(CMakeBaseCheck):
             definition = functions.get(identifier)
             if definition is not None and identifier != self._BEMAN_INSTALL_LIBRARY:
                 if depth < self._MAX_CALL_DEPTH:
-                    # A function has its own variable scope; a macro shares the caller's.
-                    scope = variables if isinstance(definition, Macro) else dict(variables)
-                    self._walk(definition.body or [], scope, functions, state, depth + 1)
+                    self._call(definition, args, variables, functions, state, depth + 1)
                 continue
 
             self._evaluate_command(identifier, args, variables, state)
+
+    def _call(self, definition, args, variables, functions, state, depth):
+        """
+        Walk the body of a called function() / macro() with its parameters bound to
+        the call arguments.
+        """
+        parameters = [parameter.value for parameter in definition.args[1:]]
+        if len(args) < len(parameters):
+            # CMake rejects a call with fewer arguments than parameters.
+            return
+        bindings = dict(zip(parameters, args))
+        bindings["ARGC"] = str(len(args))
+        bindings["ARGV"] = ";".join(args)
+        bindings["ARGN"] = ";".join(args[len(parameters) :])
+        for index, arg in enumerate(args):
+            bindings[f"ARGV{index}"] = arg
+
+        if isinstance(definition, Function):
+            # A function has its own variable scope, with the parameters as variables.
+            self._walk(
+                definition.body or [],
+                {**variables, **bindings},
+                functions,
+                state,
+                depth,
+            )
+            return
+
+        # A macro replaces its parameter references with the arguments and otherwise
+        # shares the caller's variables, so changes to other variables are kept.
+        scope = {**variables, **bindings}
+        self._walk(definition.body or [], scope, functions, state, depth)
+        for name in list(variables):
+            if name not in scope and name not in bindings:
+                del variables[name]
+        for name, value in scope.items():
+            if name not in bindings:
+                variables[name] = value
 
     def _evaluate_command(self, identifier, args, variables, state):
         if identifier == "project" and args:
@@ -558,9 +613,9 @@ class CMakeConfigCheck(CMakeBaseCheck):
         elif identifier == "install" and args:
             self._evaluate_install(args, state)
         elif identifier == "set_target_properties":
-            state.has_export_name |= self._sets_export_name(args, "PROPERTIES")
+            self._evaluate_set_target_properties(args, state)
         elif identifier == "set_property" and args[:1] == ["TARGET"]:
-            state.has_export_name |= self._sets_export_name(args[1:], "PROPERTY")
+            self._evaluate_set_property(args[1:], state)
 
     def _constant_condition(self, condition_args, variables):
         """
@@ -636,25 +691,53 @@ class CMakeConfigCheck(CMakeBaseCheck):
                 if keyword == "NAMESPACE" and value == self._BEMAN_NAMESPACE:
                     state.namespaced_export_sets.add(args[1])
         elif mode == "FILES":
-            config_file_name = f"{self.library_name}-config.cmake"
-            if any(arg.split("/")[-1] == config_file_name for arg in args[1:]):
+            files = []
+            for arg in args[1:]:
+                if arg in self._INSTALL_FILES_KEYWORDS:
+                    break
+                files.append(arg)
+            # RENAME <name> gives the installed name of the (single) file.
+            rename = self._keyword_values(args[1:], self._INSTALL_FILES_KEYWORDS).get(
+                "RENAME"
+            )
+            if rename:
+                installed_names = rename[:1]
+            else:
+                installed_names = [path.split("/")[-1] for path in files]
+            if f"{self.library_name}-config.cmake" in installed_names:
                 state.installs_config_file = True
 
-    def _sets_export_name(self, args, properties_keyword):
+    def _evaluate_set_target_properties(self, args, state):
         """
-        Match set_target_properties(<targets> PROPERTIES ... EXPORT_NAME <short_name> ...)
-        and set_property(TARGET <targets> PROPERTY EXPORT_NAME <short_name>).
+        Track set_target_properties(<targets> PROPERTIES <name> <value> ...) on
+        <library_name>.
         """
-        if properties_keyword not in args:
-            return False
-        index = args.index(properties_keyword)
+        if "PROPERTIES" not in args:
+            return
+        index = args.index("PROPERTIES")
         targets, properties = args[:index], args[index + 1 :]
         if self.library_name not in targets:
-            return False
-        return any(
-            key == "EXPORT_NAME" and value == self.short_name
-            for key, value in zip(properties, properties[1:])
-        )
+            return
+        for name, value in zip(properties[0::2], properties[1::2]):
+            if name == "EXPORT_NAME":
+                state.export_name = value
+
+    def _evaluate_set_property(self, args, state):
+        """
+        Track set_property(TARGET <targets> [APPEND | APPEND_STRING] PROPERTY EXPORT_NAME
+        [<value>]) on <library_name>.
+        """
+        if "PROPERTY" not in args:
+            return
+        index = args.index("PROPERTY")
+        targets, values = args[:index], args[index + 1 :]
+        if self.library_name not in targets or values[:1] != ["EXPORT_NAME"]:
+            return
+        if "APPEND" in targets or "APPEND_STRING" in targets:
+            # Appending to EXPORT_NAME yields a value that is not a plain short name.
+            state.export_name = None
+        else:
+            state.export_name = ";".join(values[1:]) or None
 
 
 # TODO cmake.passive_targets

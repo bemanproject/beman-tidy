@@ -388,6 +388,12 @@ def test__cmake_config__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/valid-config-v7.txt"),
         # Quoted arguments
         Path(f"{valid_prefix}/valid-config-v8.txt"),
+        # beman_install_library() inside a function, package name from a parameter
+        Path(f"{valid_prefix}/valid-config-v9.txt"),
+        # beman_install_library() inside a macro, targets from ARGN
+        Path(f"{valid_prefix}/valid-config-v10.txt"),
+        # Hand-written config package: final EXPORT_NAME, config file installed with RENAME
+        Path(f"{valid_prefix}/valid-config-v11.txt"),
     ]
 
     run_check_for_each_path(
@@ -428,6 +434,14 @@ def test__cmake_config__invalid(repo_info, beman_standard_check_config):
         Path(f"{invalid_prefix}/invalid-config-v11.txt"),
         # Variable holds another name at the beman_install_library() call
         Path(f"{invalid_prefix}/invalid-config-v12.txt"),
+        # beman_install_library() only inside while(FALSE)
+        Path(f"{invalid_prefix}/invalid-config-v13.txt"),
+        # Hand-written config package: a later EXPORT_NAME overrides <short_name>
+        Path(f"{invalid_prefix}/invalid-config-v14.txt"),
+        # Hand-written config package: config file installed with RENAME to another name
+        Path(f"{invalid_prefix}/invalid-config-v15.txt"),
+        # Function parameter shadows a caller variable of the same name
+        Path(f"{invalid_prefix}/invalid-config-v16.txt"),
     ]
 
     run_check_for_each_path(
