@@ -389,6 +389,9 @@ def test__cmake_passive_projects__valid(repo_info, beman_standard_check_config):
         Path(f"{valid_prefix}/passive_projects-v8"),
         # CMAKE_CXX_FLAGS_<CONFIG> set only as a default.
         Path(f"{valid_prefix}/passive_projects-v9"),
+        # Linker flags, CMAKE_POSITION_INDEPENDENT_CODE and
+        # CMAKE_INTERPROCEDURAL_OPTIMIZATION set only as defaults.
+        Path(f"{valid_prefix}/passive_projects-v10"),
     ]
 
     run_check_for_each_path(
@@ -442,6 +445,22 @@ def test__cmake_passive_projects__invalid(repo_info, beman_standard_check_config
         Path(f"{invalid_prefix}/invalid-passive_projects-v18"),
         # set(CMAKE_CXX_FLAGS_<CONFIG> ...) for a custom configuration.
         Path(f"{invalid_prefix}/invalid-passive_projects-v17"),
+        # set(CMAKE_C_FLAGS ...)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v19"),
+        # string(APPEND CMAKE_EXE_LINKER_FLAGS ...)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v20"),
+        # set(CMAKE_SHARED_LINKER_FLAGS_RELEASE ...)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v21"),
+        # list(APPEND CMAKE_MODULE_LINKER_FLAGS ...)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v22"),
+        # set(CMAKE_STATIC_LINKER_FLAGS ...)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v23"),
+        # set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v24"),
+        # set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v25"),
+        # set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_<CONFIG> ON)
+        Path(f"{invalid_prefix}/invalid-passive_projects-v26"),
     ]
 
     run_check_for_each_path(

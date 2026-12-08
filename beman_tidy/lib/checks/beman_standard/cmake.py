@@ -260,10 +260,16 @@ class CMakePassiveProjectsCheck(BaseCheck):
     [cmake.passive_projects]
     Requirement: CMake projects must not adjust user-specified compilation flags.
 
-    Reports CMake code that overrides the user's compilation flags or C++
-    standard settings: set() of such a variable (unless it is a CACHE entry
-    without FORCE, which keeps the user's value), and string()/list() calls
-    that append to or prepend to it.
+    Reports CMake code that overrides the user's compilation settings:
+    CMAKE_C_FLAGS*, CMAKE_CXX_FLAGS*, CMAKE_{EXE,SHARED,MODULE,STATIC}_LINKER_FLAGS*,
+    CMAKE_CXX_STANDARD, CMAKE_CXX_STANDARD_REQUIRED, CMAKE_CXX_EXTENSIONS,
+    CMAKE_POSITION_INDEPENDENT_CODE and CMAKE_INTERPROCEDURAL_OPTIMIZATION*.
+    It reports set() of such a variable (unless it is a CACHE entry without
+    FORCE, which keeps the user's value), and string()/list() calls that
+    append to or prepend to it.
+
+    Directory-level add_compile_options() / add_compile_definitions() are not
+    checked yet.
 
     Not reported, because they don't override the user's settings:
     - toolchain files (files named like a toolchain, or used as toolchainFile /
@@ -277,11 +283,17 @@ class CMakePassiveProjectsCheck(BaseCheck):
     if() guards; a file that cannot be read fails the check.
     """
 
-    _FLAGS_VARIABLE_RE = re.compile(r"^CMAKE_CXX_FLAGS(_[A-Z0-9_]+)?$")
+    # Each pattern also matches the per-configuration variants (_<CONFIG>).
+    _FLAGS_VARIABLE_RE = re.compile(
+        r"^CMAKE_(?:(?:C|CXX)_FLAGS"
+        r"|(?:EXE|SHARED|MODULE|STATIC)_LINKER_FLAGS"
+        r"|INTERPROCEDURAL_OPTIMIZATION)(_[A-Z0-9_]+)?$"
+    )
     _STANDARD_VARIABLES = (
         "CMAKE_CXX_STANDARD",
         "CMAKE_CXX_STANDARD_REQUIRED",
         "CMAKE_CXX_EXTENSIONS",
+        "CMAKE_POSITION_INDEPENDENT_CODE",
     )
     _MODIFY_COMMANDS = {
         "string": ("APPEND", "PREPEND"),
@@ -552,7 +564,7 @@ class CMakePassiveProjectsCheck(BaseCheck):
             for line, variable in overrides:
                 self.log(
                     f"{rel_path}:{line}: CMake must not set {variable}; "
-                    "this overrides user compilation flags. "
+                    "this overrides user build settings. "
                     "Please update CMake files according to the Beman Standard. "
                     "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakepassive_projects "
                     "for more information."
@@ -563,8 +575,9 @@ class CMakePassiveProjectsCheck(BaseCheck):
 
     def fix(self):
         self.log(
-            "Please don't set CMAKE_CXX_FLAGS*, CMAKE_CXX_STANDARD, "
-            "CMAKE_CXX_STANDARD_REQUIRED or CMAKE_CXX_EXTENSIONS in CMake files; "
+            "Please don't set compilation or linker flags, the C++ standard, "
+            "CMAKE_POSITION_INDEPENDENT_CODE or CMAKE_INTERPROCEDURAL_OPTIMIZATION "
+            "in CMake files; "
             "provide CMake presets or toolchain files instead. "
             "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakepassive_projects "
             "for more information."
