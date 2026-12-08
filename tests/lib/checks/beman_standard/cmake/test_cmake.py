@@ -410,6 +410,8 @@ def test__cmake_passive_targets__invalid(
         Path(f"{invalid_prefix}/invalid-passive_targets-v6.txt"),
         # PUBLIC after a quoted value containing '#'
         Path(f"{invalid_prefix}/invalid-passive_targets-v7.txt"),
+        # PUBLIC after an inline comment
+        Path(f"{invalid_prefix}/invalid-passive_targets-v8.txt"),
         # repository scan: violation in a nested tests/CMakeLists.txt
         Path(f"{invalid_prefix}/repo-passive_targets-v1"),
     ]

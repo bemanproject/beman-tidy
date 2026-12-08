@@ -31,3 +31,11 @@ target_compile_definitions(
         "BEMAN_EXEMPLAR_MODE=PUBLIC"
         "BEMAN_EXEMPLAR_TAG=#1"
 )
+
+# Comments inside a command are not scopes.
+target_compile_definitions(
+    beman.exemplar
+    PRIVATE
+        BEMAN_EXEMPLAR_FLAG #[[PUBLIC]]
+        BEMAN_EXEMPLAR_OTHER # INTERFACE
+)

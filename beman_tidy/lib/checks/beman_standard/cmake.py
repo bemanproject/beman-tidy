@@ -447,7 +447,9 @@ class CMakePassiveTargetsCheck(BaseCheck):
                     )
                 )
             elif identifier == "target_compile_definitions" and any(
-                arg.value in self._PROPAGATING_SCOPES for arg in node.args
+                # Comments inside a command stay in node.args as COMMENT tokens.
+                arg.kind != "COMMENT" and arg.value in self._PROPAGATING_SCOPES
+                for arg in node.args
             ):
                 violations.append(
                     (
