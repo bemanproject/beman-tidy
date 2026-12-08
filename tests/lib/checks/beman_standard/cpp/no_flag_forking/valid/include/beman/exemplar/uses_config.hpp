@@ -59,6 +59,13 @@ inline constexpr const char* prefixed_raw = u8R"x(
     #ifdef __cpp_lib_ranges
 )x";
 
+// A block comment whose opening delimiter is split by a line splice still hides its contents.
+/\
+*
+#if __cpp_concepts
+#endif
+*/
+
 // Digit separators and character literals do not start a literal that hides the next directive.
 inline constexpr int million = 1'000'000;
 inline constexpr char quote = '"';

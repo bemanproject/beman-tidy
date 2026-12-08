@@ -41,83 +41,84 @@ def _is_digit_separator(text, pos):
     return token[:1].isdigit() or (token[:1] == "." and token[1:2].isdigit())
 
 
-def preprocessor_logical_lines(text):
+def _splice_lines(text):
     """
-    Splits C++ source into the logical lines the preprocessor sees (translation phases 1-3):
-    backslash-newline splices are removed without adding whitespace, each comment becomes a
-    single space (a multi-line block comment does not end the logical line), and the contents
-    of string, character and raw string literals are dropped.
-
-    Returns a list of (first_physical_line_number, logical_line_text), with 1-based line numbers.
+    Translation phase 2: removes every backslash-newline splice without adding whitespace.
+    Returns the spliced text and, for each of its characters, the 1-based physical line it came from.
     """
-    logical_lines = []
-    current = []
+    chars = []
+    physical_lines = []
     line_number = 1
-    start_line_number = 1
     pos = 0
-    length = len(text)
-
-    while pos < length:
+    while pos < len(text):
         splice_end = _splice_end(text, pos)
         if splice_end is not None:
             pos = splice_end
             line_number += 1
             continue
+        chars.append(text[pos])
+        physical_lines.append(line_number)
+        if text[pos] == "\n":
+            line_number += 1
+        pos += 1
+    return "".join(chars), physical_lines
 
-        char = text[pos]
+
+def preprocessor_logical_lines(text):
+    """
+    Splits C++ source into the logical lines the preprocessor sees (translation phases 1-3):
+    backslash-newline splices are removed first, without adding whitespace, so comment and
+    literal delimiters split by a splice are still recognized; each comment becomes a single
+    space (a multi-line block comment does not end the logical line); and the contents of
+    string, character and raw string literals are dropped.
+
+    Returns a list of (first_physical_line_number, logical_line_text), with 1-based line numbers.
+    """
+    spliced, physical_lines = _splice_lines(text)
+    logical_lines = []
+    current = []
+    start_line_number = 1
+    pos = 0
+    length = len(spliced)
+
+    while pos < length:
+        char = spliced[pos]
         if char == "\n":
             logical_lines.append((start_line_number, "".join(current)))
             current = []
+            start_line_number = physical_lines[pos] + 1
             pos += 1
-            line_number += 1
-            start_line_number = line_number
             continue
 
-        if text.startswith("//", pos):
-            pos += 2
-            while pos < length:
-                splice_end = _splice_end(text, pos)
-                if splice_end is not None:
-                    pos = splice_end
-                    line_number += 1
-                elif text[pos] == "\n":
-                    break
-                else:
-                    pos += 1
+        if spliced.startswith("//", pos):
+            end = spliced.find("\n", pos)
+            pos = length if end == -1 else end
             current.append(" ")
             continue
 
-        if text.startswith("/*", pos):
-            end = text.find("*/", pos + 2)
-            end = length if end == -1 else end + 2
-            line_number += text.count("\n", pos, end)
+        if spliced.startswith("/*", pos):
+            end = spliced.find("*/", pos + 2)
+            pos = length if end == -1 else end + 2
             current.append(" ")
-            pos = end
             continue
 
-        raw_string = _RAW_STRING_START_RE.match(text, pos)
-        if raw_string and (pos == 0 or not _IDENTIFIER_CHAR_RE.match(text[pos - 1])):
+        raw_string = _RAW_STRING_START_RE.match(spliced, pos)
+        if raw_string and (pos == 0 or not _IDENTIFIER_CHAR_RE.match(spliced[pos - 1])):
             terminator = ")" + raw_string.group(1) + '"'
-            end = text.find(terminator, raw_string.end())
-            end = length if end == -1 else end + len(terminator)
-            line_number += text.count("\n", pos, end)
+            end = spliced.find(terminator, raw_string.end())
+            pos = length if end == -1 else end + len(terminator)
             current.append('""')
-            pos = end
             continue
 
-        if char == '"' or (char == "'" and not _is_digit_separator(text, pos)):
+        if char == '"' or (char == "'" and not _is_digit_separator(spliced, pos)):
             pos += 1
             while pos < length:
-                splice_end = _splice_end(text, pos)
-                if splice_end is not None:
-                    pos = splice_end
-                    line_number += 1
-                elif text[pos] == "\\":
+                if spliced[pos] == "\\":
                     pos += 2
-                elif text[pos] == char:
+                elif spliced[pos] == char:
                     pos += 1
                     break
-                elif text[pos] == "\n":
+                elif spliced[pos] == "\n":
                     break  # unterminated literal: stop at the end of the line
                 else:
                     pos += 1
@@ -236,7 +237,8 @@ class CppNoFlagForkingCheck(BatchFileBaseCheck):
     """
 
     # #if, #elif, #ifdef, #ifndef, #elifdef, #elifndef (C++23)
-    _CONDITIONAL_DIRECTIVE_RE = re.compile(r"^\s*#\s*(?:if|elif|ifdef|ifndef|elifdef|elifndef)\b")
+    # '%:' is the alternative token (digraph) for '#'.
+    _CONDITIONAL_DIRECTIVE_RE = re.compile(r"^\s*(?:#|%:)\s*(?:if|elif|ifdef|ifndef|elifdef|elifndef)\b")
     _FEATURE_TEST_MACRO_RE = re.compile(r"\b__cpp_\w+")
 
     def __init__(self, repo_info, beman_standard_check_config):

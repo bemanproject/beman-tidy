@@ -82,6 +82,8 @@ def test__cpp_no_flag_forking__valid(repo_info, beman_standard_check_config):
         ("splice_in_token", [(3, "__cpp_concepts")]),  # splice inside the macro name
         ("comment_before_directive", [(3, "__cpp_concepts")]),  # /* ... */ #if __cpp_...
         ("multiline_comment_in_directive", [(3, "__cpp_lib_ranges")]),  # comment spans lines
+        ("splice_in_comment_end", [(5, "__cpp_concepts")]),  # '*/' split by a splice
+        ("digraph", [(3, "__cpp_concepts")]),  # %:if __cpp_...
         ("indented", [(4, "__cpp_concepts")]),  # indented directive with space after '#'
         ("library_config", [(10, "__cpp_explicit_this_parameter")]),  # config.hpp fallback
         ("detail_config", [(4, "__cpp_lib_three_way_comparison")]),  # nested config.hpp
