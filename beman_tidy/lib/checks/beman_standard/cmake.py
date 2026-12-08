@@ -16,6 +16,7 @@ from ..system.registry import register_beman_standard_check
 from ..base.base_check import BaseCheck
 from ..base.file_base_check import FileBaseCheck
 from ...utils.config import get_ignore_matcher
+from ...utils.file import get_matched_paths
 from ...utils.string import normalize_path_for_display
 
 # [cmake.*] checks category.
@@ -221,6 +222,10 @@ _USE_FIND_PACKAGE_DOC = (
 )
 
 
+# Root directories that hold tooling or WG21 paper sources (which may fetch
+# the mpark/wg21 paper framework) rather than project CMake code.
+_EXCLUDED_ROOT_DIRS = {"infra", "cmake", "papers"}
+
 # ExternalProject_Add options that make it download the external project.
 _EXTERNAL_PROJECT_DOWNLOAD_OPTIONS = {
     "URL",
@@ -268,38 +273,21 @@ class CMakeUseFindPackageCheck(BaseCheck):
 
     def _cmake_files_to_check(self):
         """
-        The root CMakeLists.txt, the root *.cmake files and every CMake file under
-        tests/ and examples/. The root infra/ directory is never entered, and
-        paths ignored by the repository (built-in ignores such as build/,
+        Every project CMake file (CMakeLists.txt and *.cmake) in the repository,
+        except those under the root infra/ directory (shared Beman tooling), the
+        root cmake/ directory (opt-in tooling such as dependency providers) and
+        the root papers/ directory (WG21 paper sources).
+        Paths ignored by the repository (built-in ignores such as build/,
         ignored_paths, .gitignore) are skipped.
         """
         ignores = get_ignore_matcher(self.repo_info)
-        cmake_files = []
-
-        root_cmake = self.repo_path / "CMakeLists.txt"
-        if root_cmake.is_file():
-            cmake_files.append(root_cmake)
-
-        for cmake_file in self.repo_path.glob("*.cmake"):
-            cmake_files.append(cmake_file)
-
-        for subdir in ("tests", "examples"):
-            subdir_path = self.repo_path / subdir
-            if not subdir_path.is_dir():
-                continue
-            for cmake_file in subdir_path.rglob("*"):
-                if not cmake_file.is_file():
-                    continue
-                if cmake_file.name == "CMakeLists.txt" or cmake_file.suffix == ".cmake":
-                    cmake_files.append(cmake_file)
-
-        return sorted(
-            cmake_file
-            for cmake_file in set(cmake_files)
-            if not ignores.is_ignored(
-                cmake_file.relative_to(self.repo_path).as_posix(), is_dir=False
-            )
-        )
+        candidates = get_matched_paths(self.repo_path, {".txt", ".cmake"}, ignores=ignores)
+        return [
+            self.repo_path / relative_path
+            for relative_path in candidates
+            if relative_path.parts[0] not in _EXCLUDED_ROOT_DIRS
+            and (relative_path.name == "CMakeLists.txt" or relative_path.suffix == ".cmake")
+        ]
 
     def check(self):
         for cmake_file in self._cmake_files_to_check():
