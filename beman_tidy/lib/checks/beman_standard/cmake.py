@@ -472,11 +472,11 @@ class CMakeSkipExamplesCheck(CMakeBaseCheck):
 
 
 # Commands allowed in a root CMakeLists.txt that only forwards to one subdirectory.
+# include() is not listed: the included file may define the project's targets.
 _PASSTHROUGH_ALLOWED_COMMANDS = frozenset({
     "cmake_minimum_required",
     "project",
     "add_subdirectory",
-    "include",
 })
 
 # Root add_subdirectory() targets that only lead to another passthrough level.

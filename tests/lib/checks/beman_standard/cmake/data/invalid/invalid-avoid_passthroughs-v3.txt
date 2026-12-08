@@ -9,6 +9,4 @@ project(
     VERSION 0.1.0
 )
 
-include(infra/cmake/beman-install-library.cmake)
-
 add_subdirectory(exemplar)
