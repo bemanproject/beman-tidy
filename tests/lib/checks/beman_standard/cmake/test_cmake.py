@@ -18,6 +18,7 @@ from beman_tidy.lib.checks.beman_standard.cmake import (
     CMakeSkipTestsCheck,
     CMakeSkipExamplesCheck,
     CMakeAvoidPassthroughsCheck,
+    CMakeNoSingleUseVarsCheck,
 )
 
 test_data_prefix = "tests/lib/checks/beman_standard/cmake/data"
@@ -434,6 +435,95 @@ def test__cmake_avoid_passthroughs__invalid(repo_info, beman_standard_check_conf
 
 @pytest.mark.skip(reason="not implemented")
 def test__cmake_avoid_passthroughs__fix_inplace(repo_info, beman_standard_check_config):
+    """
+    Test that the fix method corrects an invalid CMakeLists.txt file.
+    Note: Skipping this test as it is not implemented.
+    """
+    pass
+
+
+def test__cmake_no_single_use_vars__valid(repo_info, beman_standard_check_config):
+    """
+    Test that a valid CMakeLists.txt file passes the cmake.no_single_use_vars check.
+    """
+    valid_cmake_paths = [
+        # CMakeLists.txt from beman.exemplar
+        Path(f"{valid_prefix}/CMakeLists-v1.txt"),
+        # Variable also used as a bare name in if()
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v1.txt"),
+        # CMake built-in variables (CMAKE_*, BUILD_SHARED_LIBS)
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v2.txt"),
+        # Variable assigned on several branches
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v3.txt"),
+        # Variables used by list(APPEND) and foreach(IN LISTS)
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v4.txt"),
+        # CACHE and ENV{} variables
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v5.txt"),
+        # Variables read by name in while(), elseif(), foreach(ZIP_LISTS), string(APPEND)
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v6.txt"),
+        # cmake_path() <path-var>, if(DEFINED), file-scope variable read in a function
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v7.txt"),
+        # Repository: second use in an add_subdirectory() scope and in an include()d module
+        Path(f"{valid_prefix}/repo-no_single_use_vars-v1"),
+    ]
+
+    run_check_for_each_path(
+        True,
+        valid_cmake_paths,
+        CMakeNoSingleUseVarsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_no_single_use_vars__invalid(repo_info, beman_standard_check_config):
+    """
+    Test that an invalid CMakeLists.txt file fails the cmake.no_single_use_vars check.
+    """
+    invalid_cmake_paths = [
+        # Single-use list variable
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v1.txt"),
+        # Single-use scalar variable
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v2.txt"),
+        # Upper-case SET()
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v3.txt"),
+        # Second reference only inside a comment
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v4.txt"),
+        # Lower-case "cache" is a value, not the CACHE keyword
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v5.txt"),
+        # Bare name in message() is a literal, not a use
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v6.txt"),
+        # Operand of if(TARGET) and a quoted if() operand are not variable reads
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v7.txt"),
+        # Bracket argument is not expanded
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v8.txt"),
+        # Same local name in two functions, each used once
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v9.txt"),
+        # Repository: the only use is in an add_subdirectory() scope
+        Path(f"{invalid_prefix}/repo-no_single_use_vars-v1"),
+    ]
+
+    run_check_for_each_path(
+        False,
+        invalid_cmake_paths,
+        CMakeNoSingleUseVarsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+    # Repository: the second use is in an ignored path, so it does not count
+    repo_info["config"] = {"ignored_paths": ["extras/"]}
+    run_check_for_each_path(
+        False,
+        [Path(f"{invalid_prefix}/repo-no_single_use_vars-v2")],
+        CMakeNoSingleUseVarsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+@pytest.mark.skip(reason="not implemented")
+def test__cmake_no_single_use_vars__fix_inplace(repo_info, beman_standard_check_config):
     """
     Test that the fix method corrects an invalid CMakeLists.txt file.
     Note: Skipping this test as it is not implemented.

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+cmake_minimum_required(VERSION 3.30...4.3)
+
+project(
+    beman.exemplar
+    DESCRIPTION "A Beman Library Exemplar"
+    LANGUAGES CXX
+    VERSION 0.1.0
+)
+
+add_library(beman.exemplar INTERFACE)
+add_library(beman::exemplar ALIAS beman.exemplar)
+
+# cmake_path() reads <path-var> by name.
+set(ROOT_PATH /opt/beman)
+cmake_path(IS_ABSOLUTE ROOT_PATH ROOT_PATH_IS_ABSOLUTE)
+message(STATUS "root: ${ROOT_PATH}")
+
+# if(DEFINED <var>) reads the variable by name.
+set(EXTRA_FLAGS -Wall)
+if(DEFINED EXTRA_FLAGS)
+    target_compile_options(beman.exemplar INTERFACE ${EXTRA_FLAGS})
+endif()
+
+# A file-scope variable is also visible in function bodies.
+set(PREFIX beman)
+message(STATUS "prefix: ${PREFIX}")
+function(beman_exemplar_print)
+    message(STATUS "prefix: ${PREFIX}")
+endfunction()
