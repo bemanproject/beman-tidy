@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+cmake_minimum_required(VERSION 3.30...4.3)
+
+project(
+    beman.exemplar
+    DESCRIPTION "A Beman Library Exemplar"
+    LANGUAGES CXX
+    VERSION 0.1.0
+)
+
+add_library(beman.exemplar STATIC)
+add_library(beman::exemplar ALIAS beman.exemplar)
+target_sources(
+    beman.exemplar
+    PUBLIC FILE_SET api TYPE HEADERS FILES include/beman/exemplar/identity.hpp
+)
+# A later call may extend the file set without repeating TYPE.
+target_sources(beman.exemplar PUBLIC FILE_SET api FILES include/beman/exemplar/config.hpp)
+add_library(beman.exemplar.shared SHARED)
+
+include(GNUInstallDirs)
+
+install(
+    TARGETS beman.exemplar
+    EXPORT beman.exemplar-targets
+    FILE_SET api
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+# Both DLL artifacts keep their defaults when both destinations go.
+install(
+    TARGETS beman.exemplar.shared
+    RUNTIME
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+    LIBRARY
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    ARCHIVE
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}
+)
