@@ -6,6 +6,7 @@ from pathlib import Path
 
 from tests.utils.path_runners import (
     run_check_for_each_path,
+    run_fix_inplace_for_each_file_path,
 )
 
 # Actual tested checks.
@@ -19,6 +20,7 @@ from beman_tidy.lib.checks.beman_standard.cmake import (
     CMakeSkipExamplesCheck,
     CMakeAvoidPassthroughsCheck,
     CMakeNoSingleUseVarsCheck,
+    CMakeImplicitDefaultsCheck,
 )
 
 test_data_prefix = "tests/lib/checks/beman_standard/cmake/data"
@@ -529,3 +531,89 @@ def test__cmake_no_single_use_vars__fix_inplace(repo_info, beman_standard_check_
     Note: Skipping this test as it is not implemented.
     """
     pass
+
+
+def test__cmake_implicit_defaults__valid(repo_info, beman_standard_check_config):
+    """
+    Test that a valid CMakeLists.txt file passes the cmake.implicit_defaults check.
+    """
+    valid_cmake_paths = [
+        Path(f"{valid_prefix}/CMakeLists-v1.txt"),
+        Path(f"{valid_prefix}/valid-implicit_defaults-v1.txt"),
+        # C++ modules install and non-default destinations
+        Path(f"{valid_prefix}/valid-implicit_defaults-v2.txt"),
+        # Comments in install(), mixed and non-default top-level destinations
+        Path(f"{valid_prefix}/valid-implicit_defaults-v3.txt"),
+        # Literal paths, generic fallbacks, shared and unknown targets
+        Path(f"{valid_prefix}/valid-implicit_defaults-v4.txt"),
+        # Module libraries, bundles, single DLL artifacts, header properties
+        Path(f"{valid_prefix}/valid-implicit_defaults-v5.txt"),
+    ]
+
+    run_check_for_each_path(
+        True,
+        valid_cmake_paths,
+        CMakeImplicitDefaultsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_implicit_defaults__invalid(repo_info, beman_standard_check_config):
+    """
+    Test that an invalid CMakeLists.txt file fails the cmake.implicit_defaults check.
+    """
+    invalid_cmake_paths = [
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v1.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v2.txt"),
+        # Default destinations with a trailing slash or quotes, inside if()
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v3.txt"),
+        # Executable installed to the default binary directory
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v4.txt"),
+        # Header file set with a custom name
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v5.txt"),
+        # File set extended without TYPE, shared library with all defaults
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v6.txt"),
+    ]
+
+    run_check_for_each_path(
+        False,
+        invalid_cmake_paths,
+        CMakeImplicitDefaultsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_implicit_defaults__fix_inplace(
+    tmp_path, repo_info, beman_standard_check_config
+):
+    """
+    Test that the fix method removes only the default destinations from invalid CMakeLists.txt files.
+    """
+    invalid_cmake_paths = [
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v1.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v2.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v3.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v4.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v5.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v6.txt"),
+    ]
+
+    run_fix_inplace_for_each_file_path(
+        invalid_cmake_paths,
+        CMakeImplicitDefaultsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+    # The rest of install() is kept: fixing v1 yields the valid v1 file.
+    cmake_path = tmp_path / "CMakeLists.txt"
+    cmake_path.write_text(invalid_cmake_paths[0].read_text())
+    check_instance = CMakeImplicitDefaultsCheck(repo_info, beman_standard_check_config)
+    check_instance.path = cmake_path
+    assert check_instance.fix() is True
+    assert (
+        cmake_path.read_text()
+        == Path(f"{valid_prefix}/valid-implicit_defaults-v1.txt").read_text()
+    )
