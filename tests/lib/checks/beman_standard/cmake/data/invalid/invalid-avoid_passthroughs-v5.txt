@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+CMAKE_MINIMUM_REQUIRED(VERSION 3.30...4.3)
+
+PROJECT(beman.exemplar LANGUAGES CXX)
+
+ADD_SUBDIRECTORY(src)

@@ -6,17 +6,22 @@ from pathlib import Path
 
 from tests.utils.path_runners import (
     run_check_for_each_path,
+    run_fix_inplace_for_each_file_path,
 )
 
 # Actual tested checks.
 from beman_tidy.lib.checks.beman_standard.cmake import (
     CMakeDefaultCheck,
+    CMakeUseFindPackageCheck,
     CMakeProjectNameCheck,
     CMakeLibraryNameCheck,
     CMakeLibraryAliasCheck,
     CMakeTargetNamesCheck,
     CMakeSkipTestsCheck,
     CMakeSkipExamplesCheck,
+    CMakeAvoidPassthroughsCheck,
+    CMakeNoSingleUseVarsCheck,
+    CMakeImplicitDefaultsCheck,
     CMakeConfigCheck,
 )
 
@@ -67,6 +72,88 @@ def test__cmake_default__invalid(repo_info, beman_standard_check_config):
 def test__cmake_default__fix_inplace(repo_info, beman_standard_check_config):
     """
     Test that the fix method corrects an invalid CMakeLists.txt file.
+    Note: Skipping this test as it is not implemented.
+    """
+    pass
+
+
+def test__cmake_use_find_package__valid(repo_info, beman_standard_check_config):
+    """
+    Test that repositories that do not fetch dependencies with FetchContent or
+    ExternalProject (outside the root infra/, cmake/ and papers/ directories) pass
+    the check.
+    """
+    valid_repo_paths = [
+        # Repo with find_package dependencies
+        Path(f"{valid_prefix}/repo-exemplar-v1/"),
+        # Repo with FetchContent only under infra/ (excluded from the check)
+        Path(f"{valid_prefix}/repo-exemplar-v2/"),
+        # Repo with a git submodule: covered by repository.disallow_git_submodules
+        Path(f"{valid_prefix}/repo-exemplar-v3/"),
+        # tests/ CMakeLists.txt only mentions FetchContent_Declare in a comment
+        Path(f"{valid_prefix}/repo-exemplar-v4/"),
+        # tests/ CMakeLists.txt cannot be parsed; it is skipped, not reported
+        Path(f"{valid_prefix}/repo-exemplar-v5/"),
+        # FetchContent only in tests/vendored/, which .gitignore ignores
+        Path(f"{valid_prefix}/repo-exemplar-v6/"),
+        # Root *.cmake uses ExternalProject_Add without a download step
+        Path(f"{valid_prefix}/repo-exemplar-v7/"),
+        # FetchContent only in the root cmake/ directory (opt-in tooling)
+        Path(f"{valid_prefix}/repo-exemplar-v8/"),
+        # FetchContent of the mpark/wg21 paper framework in the root papers/
+        Path(f"{valid_prefix}/repo-exemplar-v9/"),
+        # ExternalProject_Add / FetchContent_Populate calls that do not download
+        Path(f"{valid_prefix}/repo-exemplar-v10/"),
+    ]
+
+    run_check_for_each_path(
+        True,
+        valid_repo_paths,
+        CMakeUseFindPackageCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_use_find_package__invalid(repo_info, beman_standard_check_config):
+    """
+    Test that repositories that fetch dependencies with FetchContent or
+    ExternalProject fail the check.
+    """
+    invalid_repo_paths = [
+        # Root CMakeLists.txt uses FetchContent_Declare
+        Path(f"{invalid_prefix}/repo-exemplar-v1/"),
+        # tests/ CMakeLists.txt uses FetchContent_Declare
+        Path(f"{invalid_prefix}/repo-exemplar-v2/"),
+        # examples/ CMakeLists.txt uses FetchContent_Declare
+        Path(f"{invalid_prefix}/repo-exemplar-v3/"),
+        # Root deps.cmake uses lowercase fetchcontent_declare
+        Path(f"{invalid_prefix}/repo-exemplar-v4/"),
+        # tests/infra/ is project code, not the root infra/ directory
+        Path(f"{invalid_prefix}/repo-exemplar-v5/"),
+        # Root CMakeLists.txt downloads a dependency with ExternalProject_Add
+        Path(f"{invalid_prefix}/repo-exemplar-v6/"),
+        # examples/ uses lowercase externalproject_add with a URL
+        Path(f"{invalid_prefix}/repo-exemplar-v7/"),
+        # src/beman/exemplar/CMakeLists.txt uses FetchContent_Declare
+        Path(f"{invalid_prefix}/repo-exemplar-v8/"),
+        # Root CMakeLists.txt downloads with FetchContent_Populate directly
+        Path(f"{invalid_prefix}/repo-exemplar-v9/"),
+    ]
+
+    run_check_for_each_path(
+        False,
+        invalid_repo_paths,
+        CMakeUseFindPackageCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+@pytest.mark.skip(reason="not implemented")
+def test__cmake_use_find_package__fix_inplace(repo_info, beman_standard_check_config):
+    """
+    Test that the fix method corrects invalid dependency fetching.
     Note: Skipping this test as it is not implemented.
     """
     pass
@@ -363,6 +450,257 @@ def test__cmake_skip_examples__fix_inplace(repo_info, beman_standard_check_confi
     Note: Skipping this test as it is not implemented.
     """
     pass
+
+
+def test__cmake_avoid_passthroughs__valid(repo_info, beman_standard_check_config):
+    """
+    Test that a valid CMakeLists.txt file passes the cmake.avoid_passthroughs check.
+    """
+    valid_cmake_paths = [
+        # CMakeLists.txt from beman.exemplar
+        Path(f"{valid_prefix}/CMakeLists-v1.txt"),
+        # Commented-out shallow add_subdirectory(src) is ignored
+        Path(f"{valid_prefix}/valid-avoid_passthroughs-v1.txt"),
+        # include() may define targets, so the root is not passthrough-only
+        Path(f"{valid_prefix}/valid-avoid_passthroughs-v2.txt"),
+        # Unparsable tests/CMakeLists.txt and non-UTF-8 examples/CMakeLists.txt do not crash
+        Path(f"{valid_prefix}/valid-avoid_passthroughs-repo-v2/"),
+    ]
+
+    run_check_for_each_path(
+        True,
+        valid_cmake_paths,
+        CMakeAvoidPassthroughsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+    # Repository whose only passthrough CMakeLists.txt (third_party/dep/) is under ignored_paths
+    run_check_for_each_path(
+        True,
+        [Path(f"{valid_prefix}/valid-avoid_passthroughs-repo-v1/")],
+        CMakeAvoidPassthroughsCheck,
+        dict(repo_info, config={"ignored_paths": ["third_party/"]}),
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_avoid_passthroughs__invalid(repo_info, beman_standard_check_config):
+    """
+    Test that an invalid CMakeLists.txt file fails the cmake.avoid_passthroughs check.
+    """
+    invalid_cmake_paths = [
+        # Root CMakeLists.txt with add_subdirectory(src)
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v1.txt"),
+        # Root CMakeLists.txt with add_subdirectory(beman)
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v2.txt"),
+        # Passthrough-only CMakeLists.txt with shallow add_subdirectory
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v3.txt"),
+        # Root CMakeLists.txt with quoted add_subdirectory("src")
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v4.txt"),
+        # Upper-case commands: CMake command names are case-insensitive
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v5.txt"),
+        # Root CMakeLists.txt with add_subdirectory(./src/)
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-v6.txt"),
+        # Repository with src/beman/CMakeLists.txt containing only add_subdirectory(exemplar)
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-repo-v1/"),
+        # Repository with tests/CMakeLists.txt containing only ADD_SUBDIRECTORY(beman/exemplar)
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-repo-v2/"),
+        # Repository with a non-UTF-8 examples/CMakeLists.txt containing only add_subdirectory()
+        Path(f"{invalid_prefix}/invalid-avoid_passthroughs-repo-v3/"),
+    ]
+
+    run_check_for_each_path(
+        False,
+        invalid_cmake_paths,
+        CMakeAvoidPassthroughsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+@pytest.mark.skip(reason="not implemented")
+def test__cmake_avoid_passthroughs__fix_inplace(repo_info, beman_standard_check_config):
+    """
+    Test that the fix method corrects an invalid CMakeLists.txt file.
+    Note: Skipping this test as it is not implemented.
+    """
+    pass
+
+
+def test__cmake_no_single_use_vars__valid(repo_info, beman_standard_check_config):
+    """
+    Test that a valid CMakeLists.txt file passes the cmake.no_single_use_vars check.
+    """
+    valid_cmake_paths = [
+        # CMakeLists.txt from beman.exemplar
+        Path(f"{valid_prefix}/CMakeLists-v1.txt"),
+        # Variable also used as a bare name in if()
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v1.txt"),
+        # CMake built-in variables (CMAKE_*, BUILD_SHARED_LIBS)
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v2.txt"),
+        # Variable assigned on several branches
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v3.txt"),
+        # Variables used by list(APPEND) and foreach(IN LISTS)
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v4.txt"),
+        # CACHE and ENV{} variables
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v5.txt"),
+        # Variables read by name in while(), elseif(), foreach(ZIP_LISTS), string(APPEND)
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v6.txt"),
+        # cmake_path() <path-var>, if(DEFINED), file-scope variable read in a function
+        Path(f"{valid_prefix}/valid-no_single_use_vars-v7.txt"),
+        # Repository: second use in an add_subdirectory() scope and in an include()d module
+        Path(f"{valid_prefix}/repo-no_single_use_vars-v1"),
+    ]
+
+    run_check_for_each_path(
+        True,
+        valid_cmake_paths,
+        CMakeNoSingleUseVarsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_no_single_use_vars__invalid(repo_info, beman_standard_check_config):
+    """
+    Test that an invalid CMakeLists.txt file fails the cmake.no_single_use_vars check.
+    """
+    invalid_cmake_paths = [
+        # Single-use list variable
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v1.txt"),
+        # Single-use scalar variable
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v2.txt"),
+        # Upper-case SET()
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v3.txt"),
+        # Second reference only inside a comment
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v4.txt"),
+        # Lower-case "cache" is a value, not the CACHE keyword
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v5.txt"),
+        # Bare name in message() is a literal, not a use
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v6.txt"),
+        # Operand of if(TARGET) and a quoted if() operand are not variable reads
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v7.txt"),
+        # Bracket argument is not expanded
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v8.txt"),
+        # Same local name in two functions, each used once
+        Path(f"{invalid_prefix}/invalid-no_single_use_vars-v9.txt"),
+        # Repository: the only use is in an add_subdirectory() scope
+        Path(f"{invalid_prefix}/repo-no_single_use_vars-v1"),
+    ]
+
+    run_check_for_each_path(
+        False,
+        invalid_cmake_paths,
+        CMakeNoSingleUseVarsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+    # Repository: the second use is in an ignored path, so it does not count
+    repo_info["config"] = {"ignored_paths": ["extras/"]}
+    run_check_for_each_path(
+        False,
+        [Path(f"{invalid_prefix}/repo-no_single_use_vars-v2")],
+        CMakeNoSingleUseVarsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+@pytest.mark.skip(reason="not implemented")
+def test__cmake_no_single_use_vars__fix_inplace(repo_info, beman_standard_check_config):
+    """
+    Test that the fix method corrects an invalid CMakeLists.txt file.
+    Note: Skipping this test as it is not implemented.
+    """
+    pass
+
+
+def test__cmake_implicit_defaults__valid(repo_info, beman_standard_check_config):
+    """
+    Test that a valid CMakeLists.txt file passes the cmake.implicit_defaults check.
+    """
+    valid_cmake_paths = [
+        Path(f"{valid_prefix}/CMakeLists-v1.txt"),
+        Path(f"{valid_prefix}/valid-implicit_defaults-v1.txt"),
+        # C++ modules install and non-default destinations
+        Path(f"{valid_prefix}/valid-implicit_defaults-v2.txt"),
+        # Comments in install(), mixed and non-default top-level destinations
+        Path(f"{valid_prefix}/valid-implicit_defaults-v3.txt"),
+        # Literal paths, generic fallbacks, shared and unknown targets
+        Path(f"{valid_prefix}/valid-implicit_defaults-v4.txt"),
+        # Module libraries, bundles, single DLL artifacts, header properties
+        Path(f"{valid_prefix}/valid-implicit_defaults-v5.txt"),
+    ]
+
+    run_check_for_each_path(
+        True,
+        valid_cmake_paths,
+        CMakeImplicitDefaultsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_implicit_defaults__invalid(repo_info, beman_standard_check_config):
+    """
+    Test that an invalid CMakeLists.txt file fails the cmake.implicit_defaults check.
+    """
+    invalid_cmake_paths = [
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v1.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v2.txt"),
+        # Default destinations with a trailing slash or quotes, inside if()
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v3.txt"),
+        # Executable installed to the default binary directory
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v4.txt"),
+        # Header file set with a custom name
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v5.txt"),
+        # File set extended without TYPE, shared library with all defaults
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v6.txt"),
+    ]
+
+    run_check_for_each_path(
+        False,
+        invalid_cmake_paths,
+        CMakeImplicitDefaultsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_implicit_defaults__fix_inplace(
+    tmp_path, repo_info, beman_standard_check_config
+):
+    """
+    Test that the fix method removes only the default destinations from invalid CMakeLists.txt files.
+    """
+    invalid_cmake_paths = [
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v1.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v2.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v3.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v4.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v5.txt"),
+        Path(f"{invalid_prefix}/invalid-implicit_defaults-v6.txt"),
+    ]
+
+    run_fix_inplace_for_each_file_path(
+        invalid_cmake_paths,
+        CMakeImplicitDefaultsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+    # The rest of install() is kept: fixing v1 yields the valid v1 file.
+    cmake_path = tmp_path / "CMakeLists.txt"
+    cmake_path.write_text(invalid_cmake_paths[0].read_text())
+    check_instance = CMakeImplicitDefaultsCheck(repo_info, beman_standard_check_config)
+    check_instance.path = cmake_path
+    assert check_instance.fix() is True
+    assert (
+        cmake_path.read_text()
+        == Path(f"{valid_prefix}/valid-implicit_defaults-v1.txt").read_text()
+    )
 
 
 def test__cmake_config__valid(repo_info, beman_standard_check_config):
