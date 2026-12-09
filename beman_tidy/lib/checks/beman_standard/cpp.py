@@ -6,8 +6,131 @@ from beman_tidy.lib.checks.base.base_check import BaseCheck
 from beman_tidy.lib.checks.base.file_base_check import FileBaseCheck, BatchFileBaseCheck
 from beman_tidy.lib.checks.beman_standard.readme import ReadmeBaseCheck
 from beman_tidy.lib.checks.system.registry import register_beman_standard_check
-from beman_tidy.lib.utils.file import get_beman_include_headers
+from beman_tidy.lib.utils.file import get_beman_include_headers, get_non_test_cpp_files
 from beman_tidy.lib.utils.string import normalize_path_for_display
+
+
+_RAW_STRING_START_RE = re.compile(r'(?:u8|u|U|L)?R"([^ ()\\\t\v\f\r\n]{0,16})\(')
+_IDENTIFIER_CHAR_RE = re.compile(r"[A-Za-z0-9_]")
+_PP_NUMBER_CHAR_RE = re.compile(r"[A-Za-z0-9_.']")
+
+
+def _splice_end(text, pos):
+    """
+    If a backslash-newline line splice starts at pos, returns the position after it, else None.
+    Whitespace between the backslash and the newline is tolerated, as compilers do.
+    """
+    if text[pos] != "\\":
+        return None
+    end = pos + 1
+    while end < len(text) and text[end] in " \t\r":
+        end += 1
+    if end < len(text) and text[end] == "\n":
+        return end + 1
+    return None
+
+
+def _is_digit_separator(text, pos):
+    """
+    Returns True if the quote at pos is a C++14 digit separator (as in 1'000), not a character literal.
+    """
+    start = pos
+    while start > 0 and _PP_NUMBER_CHAR_RE.match(text[start - 1]):
+        start -= 1
+    token = text[start:pos]
+    return token[:1].isdigit() or (token[:1] == "." and token[1:2].isdigit())
+
+
+def _splice_lines(text):
+    """
+    Translation phase 2: removes every backslash-newline splice without adding whitespace.
+    Returns the spliced text and, for each of its characters, the 1-based physical line it came from.
+    """
+    chars = []
+    physical_lines = []
+    line_number = 1
+    pos = 0
+    while pos < len(text):
+        splice_end = _splice_end(text, pos)
+        if splice_end is not None:
+            pos = splice_end
+            line_number += 1
+            continue
+        chars.append(text[pos])
+        physical_lines.append(line_number)
+        if text[pos] == "\n":
+            line_number += 1
+        pos += 1
+    return "".join(chars), physical_lines
+
+
+def preprocessor_logical_lines(text):
+    """
+    Splits C++ source into the logical lines the preprocessor sees (translation phases 1-3):
+    backslash-newline splices are removed first, without adding whitespace, so comment and
+    literal delimiters split by a splice are still recognized; each comment becomes a single
+    space (a multi-line block comment does not end the logical line); and the contents of
+    string, character and raw string literals are dropped.
+
+    Returns a list of (first_physical_line_number, logical_line_text), with 1-based line numbers.
+    """
+    spliced, physical_lines = _splice_lines(text)
+    logical_lines = []
+    current = []
+    start_line_number = 1
+    pos = 0
+    length = len(spliced)
+
+    while pos < length:
+        char = spliced[pos]
+        if char == "\n":
+            logical_lines.append((start_line_number, "".join(current)))
+            current = []
+            start_line_number = physical_lines[pos] + 1
+            pos += 1
+            continue
+
+        if spliced.startswith("//", pos):
+            end = spliced.find("\n", pos)
+            pos = length if end == -1 else end
+            current.append(" ")
+            continue
+
+        if spliced.startswith("/*", pos):
+            end = spliced.find("*/", pos + 2)
+            pos = length if end == -1 else end + 2
+            current.append(" ")
+            continue
+
+        raw_string = _RAW_STRING_START_RE.match(spliced, pos)
+        if raw_string and (pos == 0 or not _IDENTIFIER_CHAR_RE.match(spliced[pos - 1])):
+            terminator = ")" + raw_string.group(1) + '"'
+            end = spliced.find(terminator, raw_string.end())
+            pos = length if end == -1 else end + len(terminator)
+            current.append('""')
+            continue
+
+        if char == '"' or (char == "'" and not _is_digit_separator(spliced, pos)):
+            pos += 1
+            while pos < length:
+                if spliced[pos] == "\\":
+                    pos += 2
+                elif spliced[pos] == char:
+                    pos += 1
+                    break
+                elif spliced[pos] == "\n":
+                    break  # unterminated literal: stop at the end of the line
+                else:
+                    pos += 1
+            current.append(char * 2)
+            continue
+
+        current.append(char)
+        pos += 1
+
+    logical_lines.append((start_line_number, "".join(current)))
+    return logical_lines
+
 
 @register_beman_standard_check("cpp.namespace")
 class CppNamespaceCheck(BatchFileBaseCheck):
@@ -104,7 +227,70 @@ class CppNamespaceCheck(BatchFileBaseCheck):
             return True
 
 
-# TODO cpp.no_flag_forking
+@register_beman_standard_check("cpp.no_flag_forking")
+class CppNoFlagForkingCheck(BatchFileBaseCheck):
+    """
+    [cpp.no_flag_forking]
+    Requirement: C++ preprocessing must produce identical output regardless of compiler flags.
+    Feature test macros such as __cpp_* must not be used directly in preprocessor conditionals,
+    including in config.hpp, whose vendoring fallback must use flag-independent defaults.
+    """
+
+    # #if, #elif, #ifdef, #ifndef, #elifdef, #elifndef (C++23)
+    # '%:' is the alternative token (digraph) for '#'.
+    _CONDITIONAL_DIRECTIVE_RE = re.compile(r"^\s*(?:#|%:)\s*(?:if|elif|ifdef|ifndef|elifdef|elifndef)\b")
+    _FEATURE_TEST_MACRO_RE = re.compile(r"\b__cpp_\w+")
+
+    def __init__(self, repo_info, beman_standard_check_config):
+        super().__init__(repo_info, beman_standard_check_config)
+        self.file_check_class = self.CppNoFlagForkingCheckImpl
+        self.file_path_generator = get_non_test_cpp_files
+
+    class CppNoFlagForkingCheckImpl(FileBaseCheck):
+        """
+        Implementation of the "cpp.no_flag_forking" check for a single file.
+        """
+
+        def __init__(self, repo_info, beman_standard_check_config, relative_path):
+            super().__init__(
+                repo_info, beman_standard_check_config, relative_path, name="cpp.no_flag_forking"
+            )
+
+        def _find_violations(self):
+            """
+            Returns a list of (line_number, macro) for each conditional directive that uses a
+            __cpp_* feature test macro, where line_number is the directive's first physical line.
+            """
+            outer = CppNoFlagForkingCheck
+            violations = []
+            for line_number, logical_line in preprocessor_logical_lines(self.read()):
+                if not outer._CONDITIONAL_DIRECTIVE_RE.match(logical_line):
+                    continue
+                match = outer._FEATURE_TEST_MACRO_RE.search(logical_line)
+                if match:
+                    violations.append((line_number, match.group(0)))
+            return violations
+
+        def check(self):
+            display_path = normalize_path_for_display(self.path, self.repo_path)
+            violations = self._find_violations()
+            for line_number, macro in violations:
+                self.log(
+                    f"Direct use of compiler feature-test macro {macro} in {display_path} at line {line_number}. "
+                    f"Use CMake-detected config.hpp macros instead of __cpp_* in preprocessor conditionals. "
+                    f"See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cppno_flag_forking"
+                )
+            return not violations
+
+        def fix(self):
+            display_path = normalize_path_for_display(self.path, self.repo_path)
+            self.log(
+                f"Please manually replace __cpp_* feature-test macros in {display_path} with "
+                f"CMake-detected config.hpp macros. "
+                f"See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cppno_flag_forking"
+            )
+            return False
+
 
 @register_beman_standard_check("cpp.min_std_version")
 class CppMinStdVersionCheck(ReadmeBaseCheck):
