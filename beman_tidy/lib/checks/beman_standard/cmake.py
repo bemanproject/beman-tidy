@@ -14,10 +14,15 @@ from beman_tidy.lib.utils.cmake import (
     cmake_build_skip_subdir_option_pattern,
     cmake_has_unguarded_subdirectory,
 )
-from beman_tidy.lib.utils.file import get_cmake_files, get_cmakelists_files
+from beman_tidy.lib.utils.file import (
+    get_cmake_files,
+    get_cmakelists_files,
+    get_matched_paths,
+)
 from beman_tidy.lib.utils.string import normalize_path_for_display
 
 from ..system.registry import register_beman_standard_check
+from ..base.base_check import BaseCheck
 from ..base.file_base_check import FileBaseCheck
 from ...utils.config import get_ignore_matcher
 
@@ -218,7 +223,122 @@ class CMakeDefaultCheck(CMakeBaseCheck):
         return False
 
 
-# TODO cmake.use_find_package
+_USE_FIND_PACKAGE_DOC = (
+    "https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md"
+    "#cmakeuse_find_package"
+)
+
+
+# Root directories that hold tooling or WG21 paper sources (which may fetch
+# the mpark/wg21 paper framework) rather than project CMake code.
+_EXCLUDED_ROOT_DIRS = {"infra", "cmake", "papers"}
+
+# ExternalProject_Add / FetchContent_Populate options that download content.
+_DOWNLOAD_OPTIONS = {
+    "URL",
+    "GIT_REPOSITORY",
+    "SVN_REPOSITORY",
+    "HG_REPOSITORY",
+    "CVS_REPOSITORY",
+}
+
+
+def _command_options(command):
+    """
+    Return the argument values of a command after its first argument (the
+    target or content name), without the comments the parser keeps inside
+    argument lists.
+    """
+    values = [arg.value for arg in command.args if getattr(arg, "kind", None) != "COMMENT"]
+    return values[1:]
+
+
+def _options_download(options):
+    """
+    Return True if ExternalProject_Add or FetchContent_Populate options make it
+    download content. An explicit DOWNLOAD_COMMAND decides: an empty one
+    disables the download even if a URL or repository is given.
+    """
+    if "DOWNLOAD_COMMAND" in options:
+        index = options.index("DOWNLOAD_COMMAND")
+        return index + 1 < len(options) and options[index + 1] != ""
+    return any(option in _DOWNLOAD_OPTIONS for option in options)
+
+
+def _find_dependency_fetch(content):
+    """
+    Return the name of the first command in content that fetches a dependency
+    without find_package (FetchContent_Declare, or ExternalProject_Add or
+    FetchContent_Populate with a download step), or None.
+    """
+    ast = cmake_parser.parser.parse_raw(content, skip_comments=True)
+    for item in ast:
+        identifier = getattr(item, "identifier", "").lower()
+        if identifier == "fetchcontent_declare":
+            return "FetchContent_Declare"
+        if identifier == "externalproject_add" and _options_download(_command_options(item)):
+            return "ExternalProject_Add"
+        if identifier == "fetchcontent_populate" and _options_download(_command_options(item)):
+            return "FetchContent_Populate"
+    return None
+
+
+@register_beman_standard_check("cmake.use_find_package")
+class CMakeUseFindPackageCheck(BaseCheck):
+    def __init__(self, repo_info, beman_standard_check_config):
+        super().__init__(repo_info, beman_standard_check_config)
+
+    def _cmake_files_to_check(self):
+        """
+        Every project CMake file (CMakeLists.txt and *.cmake) in the repository,
+        except those under the root infra/ directory (shared Beman tooling), the
+        root cmake/ directory (opt-in tooling such as dependency providers) and
+        the root papers/ directory (WG21 paper sources).
+        Paths ignored by the repository (built-in ignores such as build/,
+        ignored_paths, .gitignore) are skipped.
+        """
+        ignores = get_ignore_matcher(self.repo_info)
+        candidates = get_matched_paths(self.repo_path, {".txt", ".cmake"}, ignores=ignores)
+        return [
+            self.repo_path / relative_path
+            for relative_path in candidates
+            if relative_path.parts[0] not in _EXCLUDED_ROOT_DIRS
+            and (relative_path.name == "CMakeLists.txt" or relative_path.suffix == ".cmake")
+        ]
+
+    def check(self):
+        for cmake_file in self._cmake_files_to_check():
+            try:
+                content = cmake_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+
+            display_path = normalize_path_for_display(cmake_file, self.repo_path)
+            try:
+                fetch_command = _find_dependency_fetch(content)
+            except cmake_parser.error.CMakeParseError:
+                self.log(
+                    f"Unable to parse '{display_path}'; skipping it. "
+                    f"See {_USE_FIND_PACKAGE_DOC} for more information."
+                )
+                continue
+
+            if fetch_command:
+                self.log(
+                    f"The file '{display_path}' uses {fetch_command} to fetch dependencies. "
+                    "Dependencies should be fetched via find_package instead. "
+                    f"See {_USE_FIND_PACKAGE_DOC} for more information."
+                )
+                return False
+
+        return True
+
+    def fix(self):
+        self.log(
+            "Please fetch dependencies via find_package instead of FetchContent or ExternalProject. "
+            f"See {_USE_FIND_PACKAGE_DOC} for more information."
+        )
+        return False
 
 
 @register_beman_standard_check("cmake.project_name")
