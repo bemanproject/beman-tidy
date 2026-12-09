@@ -1291,7 +1291,128 @@ class CMakeConfigCheck(CMakeBaseCheck):
             state.export_name = ";".join(values[1:]) or None
 
 
-# TODO cmake.passive_targets
+@register_beman_standard_check("cmake.passive_targets")
+class CMakePassiveTargetsCheck(BaseCheck):
+    """
+    [cmake.passive_targets]
+    Requirement: External targets must not modify compilation flags of dependents.
+
+    Unlike the other checks in this file, this one scans every CMake file in the
+    repository (CMakeLists.txt and *.cmake, honoring ignored paths), not only the
+    top-level CMakeLists.txt, so it extends BaseCheck instead of CMakeBaseCheck.
+
+    Flagged, as the Beman Standard requires:
+    - any target_compile_features() call;
+    - target_compile_definitions() with PUBLIC or INTERFACE visibility.
+    """
+
+    _STANDARD_URL = "https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakepassive_targets"
+    _PROPAGATING_SCOPES = frozenset({"PUBLIC", "INTERFACE"})
+
+    def _read_cmake_files(self):
+        """
+        Returns {relative path: content} for the CMake files to check, or None if
+        any of them cannot be read.
+        """
+        path_override = getattr(self, "path", None)
+        if path_override is not None:
+            path = Path(path_override)
+            if not path.is_absolute():
+                path = self.repo_path / path
+            if not path.is_file():
+                self.log(f"CMake file '{path}' does not exist or is not a file.")
+                return None
+            try:
+                content = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError as exc:
+                self.log(f"Unable to read CMake file '{path}': {exc}")
+                return None
+            rel_path = path
+            try:
+                rel_path = path.relative_to(self.repo_path)
+            except ValueError:
+                pass
+            return {rel_path: content}
+
+        ignores = get_ignore_matcher(self.repo_info)
+        result = {}
+        for rel_path in get_cmake_files(self.repo_path, ignores=ignores):
+            abs_path = self.repo_path / rel_path
+            try:
+                result[rel_path] = abs_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError as exc:
+                self.log(f"Unable to read CMake file '{rel_path}': {exc}")
+                return None
+        return result
+
+    def _find_violations(self, content):
+        """
+        Returns (line, message) for each violating command. Comments are skipped
+        and command names are matched case-insensitively, as CMake does.
+        """
+        violations = []
+        for node in cmake_parser.parser.parse_raw(content, skip_comments=True):
+            if not isinstance(node, Command):
+                continue
+            identifier = node.identifier.lower()
+            if identifier == "target_compile_features":
+                violations.append(
+                    (
+                        node.line,
+                        "target_compile_features must not be used because it modifies "
+                        "the compilation environment of dependent targets.",
+                    )
+                )
+            elif identifier == "target_compile_definitions" and any(
+                # Comments inside a command stay in node.args as COMMENT tokens.
+                arg.kind != "COMMENT" and arg.value in self._PROPAGATING_SCOPES
+                for arg in node.args
+            ):
+                violations.append(
+                    (
+                        node.line,
+                        "target_compile_definitions with PUBLIC or INTERFACE visibility "
+                        "must not be used because definitions are propagated to "
+                        "dependent targets.",
+                    )
+                )
+        return violations
+
+    def check(self):
+        cmake_files = self._read_cmake_files()
+        if cmake_files is None:
+            return False
+
+        all_passed = True
+        for rel_path, content in cmake_files.items():
+            display_path = normalize_path_for_display(
+                self.repo_path / rel_path, self.repo_path
+            )
+            try:
+                violations = self._find_violations(content)
+            except cmake_parser.CMakeError as exc:
+                self.log(f"{display_path}: unable to parse CMake file: {exc}")
+                all_passed = False
+                continue
+
+            for line, message in violations:
+                self.log(
+                    f"{display_path}:{line}: {message} "
+                    "Please update the CMake file according to the Beman Standard. "
+                    f"See {self._STANDARD_URL} for more information."
+                )
+                all_passed = False
+
+        return all_passed
+
+    def fix(self):
+        self.log(
+            "beman-tidy cannot automatically fix cmake.passive_targets. "
+            "Please remove target_compile_features and target_compile_definitions with "
+            "PUBLIC or INTERFACE visibility from CMake files. "
+            f"See {self._STANDARD_URL} for more information."
+        )
+        return False
 
 
 @register_beman_standard_check("cmake.skip_tests")

@@ -24,6 +24,7 @@ from beman_tidy.lib.checks.beman_standard.cmake import (
     CMakeImplicitDefaultsCheck,
     CMakeConfigCheck,
     CMakePassiveProjectsCheck,
+    CMakePassiveTargetsCheck,
 )
 
 test_data_prefix = "tests/lib/checks/beman_standard/cmake/data"
@@ -931,6 +932,86 @@ def test__cmake_passive_projects__invalid(repo_info, beman_standard_check_config
 def test__cmake_passive_projects__fix_inplace(repo_info, beman_standard_check_config):
     """
     Test that the fix method corrects an invalid CMake file.
+    Note: Skipping this test as it is not implemented.
+    """
+    pass
+
+
+def test__cmake_passive_targets__valid(repo_info, beman_standard_check_config):
+    """
+    Test that valid CMake files pass the cmake.passive_targets check.
+    """
+    valid_cmake_paths = [
+        # CMakeLists.txt from beman.exemplar
+        Path(f"{valid_prefix}/CMakeLists-v1.txt"),
+        # target_compile_definitions with PRIVATE visibility only
+        Path(f"{valid_prefix}/valid-passive_targets-v1.txt"),
+        # commented-out calls, a look-alike helper, PRIVATE values with '(', 'PUBLIC' or '#'
+        Path(f"{valid_prefix}/valid-passive_targets-v2.txt"),
+        # repository scan: violations under the ignored build/ directory are skipped
+        Path(f"{valid_prefix}/repo-passive_targets-v1"),
+    ]
+
+    run_check_for_each_path(
+        True,
+        valid_cmake_paths,
+        CMakePassiveTargetsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_passive_targets__invalid(
+    repo_info, beman_standard_check_config, tmp_path
+):
+    """
+    Test that invalid CMake files fail the cmake.passive_targets check.
+    """
+    invalid_cmake_paths = [
+        # target_compile_features
+        Path(f"{invalid_prefix}/invalid-passive_targets-v1.txt"),
+        # target_compile_definitions with PUBLIC visibility
+        Path(f"{invalid_prefix}/invalid-passive_targets-v2.txt"),
+        # upper-case TARGET_COMPILE_FEATURES inside if()
+        Path(f"{invalid_prefix}/invalid-passive_targets-v3.txt"),
+        # INTERFACE after a PRIVATE value with parentheses
+        Path(f"{invalid_prefix}/invalid-passive_targets-v4.txt"),
+        # file that cannot be parsed
+        Path(f"{invalid_prefix}/invalid-passive_targets-v5.txt"),
+        # PUBLIC after a quoted value with an unbalanced ')'
+        Path(f"{invalid_prefix}/invalid-passive_targets-v6.txt"),
+        # PUBLIC after a quoted value containing '#'
+        Path(f"{invalid_prefix}/invalid-passive_targets-v7.txt"),
+        # PUBLIC after an inline comment
+        Path(f"{invalid_prefix}/invalid-passive_targets-v8.txt"),
+        # repository scan: violation in a nested tests/CMakeLists.txt
+        Path(f"{invalid_prefix}/repo-passive_targets-v1"),
+    ]
+
+    run_check_for_each_path(
+        False,
+        invalid_cmake_paths,
+        CMakePassiveTargetsCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+    # A missing file must fail the check instead of silently falling back to a
+    # repository-wide scan (an empty repository would pass that scan).
+    empty_repo_info = dict(repo_info, top_level=tmp_path)
+    check_instance = CMakePassiveTargetsCheck(
+        empty_repo_info, beman_standard_check_config
+    )
+    check_instance.path = tmp_path / "CMakeLists.txt"
+    check_instance.log_level = True
+    assert check_instance.check() is False
+
+
+
+@pytest.mark.skip(reason="not implemented")
+def test__cmake_passive_targets__fix_inplace(repo_info, beman_standard_check_config):
+    """
+    Test that the fix method corrects an invalid CMakeLists.txt file.
     Note: Skipping this test as it is not implemented.
     """
     pass
