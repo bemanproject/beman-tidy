@@ -175,6 +175,30 @@ def get_commentable_files(repo_path, ignores=None):
     return sorted(list(set(matched_files)))
 
 
+def get_cmakelists_files(repo_path, ignores=None):
+    """
+    Get all CMakeLists.txt files in the repository.
+    """
+    repo_path = Path(repo_path)
+    matcher = _as_matcher(ignores, repo_path)
+
+    matched_files = []
+
+    for root, dirs, files in os.walk(repo_path):
+        rel_root = Path(root).relative_to(repo_path)
+
+        for d in list(dirs):
+            if matcher.is_ignored(rel_root / d, is_dir=True):
+                dirs.remove(d)
+
+        if "CMakeLists.txt" in files:
+            f_path = rel_root / "CMakeLists.txt"
+            if not matcher.is_ignored(f_path, is_dir=False):
+                matched_files.append(f_path)
+
+    return sorted(matched_files)
+
+
 def get_spdx_info(lines):
     """
     Helper to find the SPDX line index and the comment info.
