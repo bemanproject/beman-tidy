@@ -96,32 +96,6 @@ def get_cpp_files(repo_path, ignores=None):
     return get_matched_paths(repo_path, get_cpp_extensions(), ignores=ignores)
 
 
-def get_cmake_files(repo_path, ignores=None):
-    """
-    Get all CMake files (CMakeLists.txt and *.cmake) in the repository.
-    Ignores paths specified in 'ignores' (an IgnoreMatcher or patterns).
-    """
-    repo_path = Path(repo_path)
-    matcher = _as_matcher(ignores, repo_path)
-
-    matched_files = []
-
-    for root, dirs, files in os.walk(repo_path):
-        rel_root = Path(root).relative_to(repo_path)
-
-        for d in list(dirs):
-            if matcher.is_ignored(rel_root / d, is_dir=True):
-                dirs.remove(d)
-
-        for f in files:
-            f_path = rel_root / f
-            if f_path.suffix == ".cmake" or f_path.name == "CMakeLists.txt":
-                if not matcher.is_ignored(f_path, is_dir=False):
-                    matched_files.append(f_path)
-
-    return sorted(set(matched_files))
-
-
 def get_non_test_cpp_files(repo_path, ignores=None):
     """
     Get all C++ source and header files NOT under a tests/ directory.
@@ -201,6 +175,30 @@ def get_commentable_files(repo_path, ignores=None):
     return sorted(list(set(matched_files)))
 
 
+def get_cmakelists_files(repo_path, ignores=None):
+    """
+    Get all CMakeLists.txt files in the repository.
+    """
+    repo_path = Path(repo_path)
+    matcher = _as_matcher(ignores, repo_path)
+
+    matched_files = []
+
+    for root, dirs, files in os.walk(repo_path):
+        rel_root = Path(root).relative_to(repo_path)
+
+        for d in list(dirs):
+            if matcher.is_ignored(rel_root / d, is_dir=True):
+                dirs.remove(d)
+
+        if "CMakeLists.txt" in files:
+            f_path = rel_root / "CMakeLists.txt"
+            if not matcher.is_ignored(f_path, is_dir=False):
+                matched_files.append(f_path)
+
+    return sorted(matched_files)
+
+
 def get_spdx_info(lines):
     """
     Helper to find the SPDX line index and the comment info.
@@ -226,3 +224,29 @@ def get_test_files(repo_path, ignores=None):
     """
     all_cpp_files = get_cpp_files(repo_path, ignores=ignores)
     return [p for p in all_cpp_files if "tests" in p.parts]
+
+
+def get_cmake_files(repo_path, ignores=None):
+    """
+    Get all CMake files in the repository: CMakeLists.txt files and *.cmake modules.
+    """
+    repo_path = Path(repo_path)
+    matcher = _as_matcher(ignores, repo_path)
+
+    matched_files = []
+
+    for root, dirs, files in os.walk(repo_path):
+        rel_root = Path(root).relative_to(repo_path)
+
+        for d in list(dirs):
+            d_path = rel_root / d
+            if matcher.is_ignored(d_path, is_dir=True):
+                dirs.remove(d)
+
+        for f in files:
+            f_path = rel_root / f
+            if f_path.name == "CMakeLists.txt" or f_path.suffix == ".cmake":
+                if not matcher.is_ignored(f_path, is_dir=False):
+                    matched_files.append(f_path)
+
+    return sorted(list(set(matched_files)))

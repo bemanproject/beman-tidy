@@ -1,0 +1,2 @@
+# Vendored third-party CMake that is not part of the build.
+tests/vendored/
