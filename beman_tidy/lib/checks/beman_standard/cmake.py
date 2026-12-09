@@ -7,7 +7,17 @@ from pathlib import Path
 import re
 
 import cmake_parser
-from cmake_parser.ast import AstNode, Command, If, Option
+from cmake_parser.ast import (
+    AstNode,
+    Block,
+    Command,
+    ForEach,
+    Function,
+    If,
+    Macro,
+    Option,
+    While,
+)
 from cmake_parser.error import CMakeError
 
 from beman_tidy.lib.utils.cmake import (
@@ -493,6 +503,365 @@ class CMakeTargetNamesCheck(CMakeBaseCheck):
             "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmaketarget_names for more information."
         )
         return False
+
+
+@register_beman_standard_check("cmake.config")
+class CMakeConfigCheck(CMakeBaseCheck):
+    """
+    [cmake.config]: At install time, a <library_name>-config.cmake must be created
+    which exports a beman::<short_name> target.
+
+    Accepted forms in the root CMakeLists.txt:
+    - beman_install_library(<library_name> TARGETS ... <library_name> ...) with no
+      NAMESPACE other than beman::. The helper exports each beman.<x> target as
+      beman::<x>, so <library_name> must be one of the TARGETS.
+    - A hand-written config package: install(TARGETS <library_name> ... EXPORT <set>),
+      EXPORT_NAME <short_name> on <library_name>, install(EXPORT <set> ... NAMESPACE beman::)
+      and install(FILES ... <library_name>-config.cmake ...).
+
+    Commands are evaluated in order, on a best-effort basis: variables from project(),
+    set(), unset() and option() are resolved as they are at each command, function and
+    macro bodies count only where they are called (with their parameters bound to the
+    call arguments), and if() branches and while() bodies are skipped only when the
+    condition is a constant (e.g. if(FALSE)). Other conditions are not evaluated, so
+    commands in all of their branches count. EXPORT_NAME is checked at its final value.
+    """
+
+    _VARIABLE_REFERENCE = re.compile(r"\$\{([A-Za-z0-9_.+-]+)\}")
+    _MAX_RESOLVE_DEPTH = 10
+    _MAX_CALL_DEPTH = 10
+    _BEMAN_NAMESPACE = "beman::"
+    _BEMAN_INSTALL_LIBRARY = "beman_install_library"
+    _BEMAN_INSTALL_LIBRARY_KEYWORDS = {
+        "TARGETS",
+        "DEPENDENCIES",
+        "NAMESPACE",
+        "EXPORT_NAME",
+        "DESTINATION",
+    }
+    # Keywords that end the target list of install(TARGETS ...).
+    _INSTALL_TARGETS_KEYWORDS = {
+        "EXPORT",
+        "RUNTIME_DEPENDENCIES",
+        "RUNTIME_DEPENDENCY_SET",
+        "ARCHIVE",
+        "LIBRARY",
+        "RUNTIME",
+        "OBJECTS",
+        "FRAMEWORK",
+        "BUNDLE",
+        "PRIVATE_HEADER",
+        "PUBLIC_HEADER",
+        "RESOURCE",
+        "FILE_SET",
+        "CXX_MODULES_BMI",
+        "INCLUDES",
+        "DESTINATION",
+        "PERMISSIONS",
+        "CONFIGURATIONS",
+        "COMPONENT",
+        "NAMELINK_COMPONENT",
+        "OPTIONAL",
+        "EXCLUDE_FROM_ALL",
+        "NAMELINK_ONLY",
+        "NAMELINK_SKIP",
+    }
+    # Keywords that end the file list of install(FILES ...).
+    _INSTALL_FILES_KEYWORDS = {
+        "TYPE",
+        "DESTINATION",
+        "PERMISSIONS",
+        "CONFIGURATIONS",
+        "COMPONENT",
+        "RENAME",
+        "OPTIONAL",
+        "EXCLUDE_FROM_ALL",
+    }
+    # Constants that make if(<constant>) always true or always false.
+    _TRUE_CONSTANTS = {"1", "ON", "YES", "TRUE", "Y"}
+    _FALSE_CONSTANTS = {"0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND", ""}
+
+    class _InstallState:
+        """What the walked commands install, collected across the whole file."""
+
+        def __init__(self):
+            self.calls_beman_install_library = False
+            self.export_sets = set()
+            self.namespaced_export_sets = set()
+            # The last EXPORT_NAME set on <library_name>; CMake uses the final value.
+            self.export_name = None
+            self.installs_config_file = False
+
+    def __init__(self, repo_info, beman_standard_check_config):
+        super().__init__(repo_info, beman_standard_check_config)
+
+    def check(self):
+        state = self._InstallState()
+        self._walk(list(self.get_cmake_parse_tree()), {}, {}, state, 0)
+
+        if state.calls_beman_install_library:
+            return True
+
+        if (
+            state.export_sets & state.namespaced_export_sets
+            and state.export_name == self.short_name
+            and state.installs_config_file
+        ):
+            return True
+
+        self.log(
+            f"Missing install of '{self.library_name}-config.cmake' exporting '{self.library_alias}' "
+            "in the root CMakeLists.txt. "
+            f"Expected beman_install_library({self.library_name} TARGETS {self.library_name} ...) "
+            f"without a NAMESPACE other than '{self._BEMAN_NAMESPACE}', or a hand-written config package: "
+            f"install(TARGETS {self.library_name} ... EXPORT <set>), EXPORT_NAME '{self.short_name}' on "
+            f"'{self.library_name}', install(EXPORT <set> ... NAMESPACE {self._BEMAN_NAMESPACE}) and "
+            f"install(FILES ... {self.library_name}-config.cmake). "
+            "Please update the CMakeLists.txt file according to the Beman Standard. "
+            "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakeconfig for more information."
+        )
+        return False
+
+    def fix(self):
+        self.log(
+            "beman-tidy cannot automatically fix cmake.config. "
+            f"Please update the root CMakeLists.txt file so that it calls "
+            f"beman_install_library({self.library_name} TARGETS {self.library_name}). "
+            "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#cmakeconfig for more information."
+        )
+        return False
+
+    def _walk(self, nodes, variables, functions, state, depth):
+        """
+        Evaluate the nodes in order. variables maps names to ';'-separated values;
+        functions maps lower-case names to their function() / macro() definitions.
+        """
+        for node in nodes:
+            if isinstance(node, (Function, Macro)):
+                if node.args:
+                    functions[node.args[0].value.lower()] = node
+                continue
+
+            if isinstance(node, If):
+                condition = self._constant_condition(node.args, variables)
+                if condition is not False:
+                    self._walk(node.if_true or [], variables, functions, state, depth)
+                if condition is not True:
+                    self._walk(node.if_false or [], variables, functions, state, depth)
+                continue
+
+            if isinstance(node, While):
+                # A while() body never runs if its condition is constantly false.
+                if self._constant_condition(node.args, variables) is not False:
+                    self._walk(node.body or [], variables, functions, state, depth)
+                continue
+
+            if isinstance(node, (ForEach, Block)):
+                self._walk(node.body or [], variables, functions, state, depth)
+                continue
+
+            if isinstance(node, Command):
+                identifier = node.identifier.lower()
+            else:
+                identifier = type(node).__name__.lower()
+            args = self._resolve_args(getattr(node, "args", None) or [], variables)
+
+            definition = functions.get(identifier)
+            if definition is not None and identifier != self._BEMAN_INSTALL_LIBRARY:
+                if depth < self._MAX_CALL_DEPTH:
+                    self._call(definition, args, variables, functions, state, depth + 1)
+                continue
+
+            self._evaluate_command(identifier, args, variables, state)
+
+    def _call(self, definition, args, variables, functions, state, depth):
+        """
+        Walk the body of a called function() / macro() with its parameters bound to
+        the call arguments.
+        """
+        parameters = [parameter.value for parameter in definition.args[1:]]
+        if len(args) < len(parameters):
+            # CMake rejects a call with fewer arguments than parameters.
+            return
+        bindings = dict(zip(parameters, args))
+        bindings["ARGC"] = str(len(args))
+        bindings["ARGV"] = ";".join(args)
+        bindings["ARGN"] = ";".join(args[len(parameters) :])
+        for index, arg in enumerate(args):
+            bindings[f"ARGV{index}"] = arg
+
+        if isinstance(definition, Function):
+            # A function has its own variable scope, with the parameters as variables.
+            self._walk(
+                definition.body or [],
+                {**variables, **bindings},
+                functions,
+                state,
+                depth,
+            )
+            return
+
+        # A macro replaces its parameter references with the arguments and otherwise
+        # shares the caller's variables, so changes to other variables are kept.
+        scope = {**variables, **bindings}
+        self._walk(definition.body or [], scope, functions, state, depth)
+        for name in list(variables):
+            if name not in scope and name not in bindings:
+                del variables[name]
+        for name, value in scope.items():
+            if name not in bindings:
+                variables[name] = value
+
+    def _evaluate_command(self, identifier, args, variables, state):
+        if identifier == "project" and args:
+            variables["PROJECT_NAME"] = args[0]
+        elif identifier == "set" and args:
+            name, values = args[0], args[1:]
+            if "CACHE" in values:
+                values = values[: values.index("CACHE")]
+            elif values[-1:] == ["PARENT_SCOPE"]:
+                # Sets the variable in the parent scope only.
+                return
+            if values:
+                variables[name] = ";".join(values)
+            else:
+                variables.pop(name, None)
+        elif identifier == "unset" and args:
+            variables.pop(args[0], None)
+        elif identifier == "option" and args:
+            # option() does not override a variable that is already set.
+            variables.setdefault(args[0], args[2] if len(args) >= 3 else "OFF")
+        elif identifier == self._BEMAN_INSTALL_LIBRARY:
+            if self._is_beman_install_library_for_library(args):
+                state.calls_beman_install_library = True
+        elif identifier == "install" and args:
+            self._evaluate_install(args, state)
+        elif identifier == "set_target_properties":
+            self._evaluate_set_target_properties(args, state)
+        elif identifier == "set_property" and args[:1] == ["TARGET"]:
+            self._evaluate_set_property(args[1:], state)
+
+    def _constant_condition(self, condition_args, variables):
+        """
+        Return True / False for if(<constant>), e.g. if(FALSE) or if(${VAR}) where VAR
+        holds a constant, and None for any other condition.
+        """
+        if len(condition_args) != 1:
+            return None
+        value = self._resolve(condition_args[0].value, variables).upper()
+        if value in self._TRUE_CONSTANTS:
+            return True
+        if value in self._FALSE_CONSTANTS or value.endswith("-NOTFOUND"):
+            return False
+        try:
+            return float(value) != 0
+        except ValueError:
+            return None
+
+    def _resolve(self, value, variables):
+        for _ in range(self._MAX_RESOLVE_DEPTH):
+            resolved = self._VARIABLE_REFERENCE.sub(
+                lambda match: variables.get(match.group(1), match.group(0)), value
+            )
+            if resolved == value:
+                break
+            value = resolved
+        return value
+
+    def _resolve_args(self, raw_args, variables):
+        """Resolve variables in all arguments and expand ';'-separated lists."""
+        args = []
+        for arg in raw_args:
+            args.extend(
+                item for item in self._resolve(arg.value, variables).split(";") if item
+            )
+        return args
+
+    @staticmethod
+    def _keyword_values(args, keywords):
+        """Group the arguments that follow each keyword, e.g. {"TARGETS": [...]}."""
+        values = {}
+        current = None
+        for arg in args:
+            if arg in keywords:
+                current = arg
+                values.setdefault(current, [])
+            elif current is not None:
+                values[current].append(arg)
+        return values
+
+    def _is_beman_install_library_for_library(self, args):
+        if not args or args[0] != self.library_name:
+            return False
+        values = self._keyword_values(args[1:], self._BEMAN_INSTALL_LIBRARY_KEYWORDS)
+        if self.library_name not in values.get("TARGETS", []):
+            return False
+        return values.get("NAMESPACE", [self._BEMAN_NAMESPACE]) == [self._BEMAN_NAMESPACE]
+
+    def _evaluate_install(self, args, state):
+        mode = args[0]
+        if mode == "TARGETS":
+            targets = []
+            for arg in args[1:]:
+                if arg in self._INSTALL_TARGETS_KEYWORDS:
+                    break
+                targets.append(arg)
+            if self.library_name in targets and "EXPORT" in args:
+                export_index = args.index("EXPORT")
+                if export_index + 1 < len(args):
+                    state.export_sets.add(args[export_index + 1])
+        elif mode == "EXPORT" and len(args) >= 2:
+            for keyword, value in zip(args, args[1:]):
+                if keyword == "NAMESPACE" and value == self._BEMAN_NAMESPACE:
+                    state.namespaced_export_sets.add(args[1])
+        elif mode == "FILES":
+            files = []
+            for arg in args[1:]:
+                if arg in self._INSTALL_FILES_KEYWORDS:
+                    break
+                files.append(arg)
+            # RENAME <name> gives the installed name of the (single) file.
+            rename = self._keyword_values(args[1:], self._INSTALL_FILES_KEYWORDS).get(
+                "RENAME"
+            )
+            if rename:
+                installed_names = rename[:1]
+            else:
+                installed_names = [path.split("/")[-1] for path in files]
+            if f"{self.library_name}-config.cmake" in installed_names:
+                state.installs_config_file = True
+
+    def _evaluate_set_target_properties(self, args, state):
+        """
+        Track set_target_properties(<targets> PROPERTIES <name> <value> ...) on
+        <library_name>.
+        """
+        if "PROPERTIES" not in args:
+            return
+        index = args.index("PROPERTIES")
+        targets, properties = args[:index], args[index + 1 :]
+        if self.library_name not in targets:
+            return
+        for name, value in zip(properties[0::2], properties[1::2]):
+            if name == "EXPORT_NAME":
+                state.export_name = value
+
+    def _evaluate_set_property(self, args, state):
+        """
+        Track set_property(TARGET <targets> [APPEND | APPEND_STRING] PROPERTY EXPORT_NAME
+        [<value>]) on <library_name>.
+        """
+        if "PROPERTY" not in args:
+            return
+        index = args.index("PROPERTY")
+        targets, values = args[:index], args[index + 1 :]
+        if self.library_name not in targets or values[:1] != ["EXPORT_NAME"]:
+            return
+        if "APPEND" in targets or "APPEND_STRING" in targets:
+            # Appending to EXPORT_NAME yields a value that is not a plain short name.
+            state.export_name = None
+        else:
+            state.export_name = ";".join(values[1:]) or None
 
 
 # TODO cmake.passive_targets

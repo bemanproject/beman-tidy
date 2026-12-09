@@ -22,6 +22,7 @@ from beman_tidy.lib.checks.beman_standard.cmake import (
     CMakeAvoidPassthroughsCheck,
     CMakeNoSingleUseVarsCheck,
     CMakeImplicitDefaultsCheck,
+    CMakeConfigCheck,
 )
 
 test_data_prefix = "tests/lib/checks/beman_standard/cmake/data"
@@ -700,3 +701,100 @@ def test__cmake_implicit_defaults__fix_inplace(
         cmake_path.read_text()
         == Path(f"{valid_prefix}/valid-implicit_defaults-v1.txt").read_text()
     )
+
+
+def test__cmake_config__valid(repo_info, beman_standard_check_config):
+    """
+    Test that a valid CMakeLists.txt file passes the cmake.config check.
+    """
+    valid_cmake_paths = [
+        # CMakeLists.txt from beman.exemplar
+        Path(f"{valid_prefix}/CMakeLists-v1.txt"),
+        # beman_install_library(${PROJECT_NAME} ...)
+        Path(f"{valid_prefix}/valid-config-v1.txt"),
+        # beman_install_library() with a variable set from ${PROJECT_NAME}
+        Path(f"{valid_prefix}/valid-config-v2.txt"),
+        # Hand-written config package: install(EXPORT ... NAMESPACE beman::) + config file
+        Path(f"{valid_prefix}/valid-config-v3.txt"),
+        # Hand-written config package: set_property() EXPORT_NAME, generated config file
+        Path(f"{valid_prefix}/valid-config-v4.txt"),
+        # Upper-case command, TARGETS from a list variable, explicit NAMESPACE beman::
+        Path(f"{valid_prefix}/valid-config-v5.txt"),
+        # Variable resolved at the beman_install_library() call, changed afterwards
+        Path(f"{valid_prefix}/valid-config-v6.txt"),
+        # beman_install_library() inside a called function and nested if() blocks
+        Path(f"{valid_prefix}/valid-config-v7.txt"),
+        # Quoted arguments
+        Path(f"{valid_prefix}/valid-config-v8.txt"),
+        # beman_install_library() inside a function, package name from a parameter
+        Path(f"{valid_prefix}/valid-config-v9.txt"),
+        # beman_install_library() inside a macro, targets from ARGN
+        Path(f"{valid_prefix}/valid-config-v10.txt"),
+        # Hand-written config package: final EXPORT_NAME, config file installed with RENAME
+        Path(f"{valid_prefix}/valid-config-v11.txt"),
+    ]
+
+    run_check_for_each_path(
+        True,
+        valid_cmake_paths,
+        CMakeConfigCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+def test__cmake_config__invalid(repo_info, beman_standard_check_config):
+    """
+    Test that an invalid CMakeLists.txt file fails the cmake.config check.
+    """
+    invalid_cmake_paths = [
+        # CMakeLists.txt missing beman_install_library call
+        Path(f"{invalid_prefix}/invalid-config-v1.txt"),
+        # CMakeLists.txt with beman_install_library referencing wrong library name
+        Path(f"{invalid_prefix}/invalid-config-v2.txt"),
+        # beman_install_library() for a name that only starts with the library name
+        Path(f"{invalid_prefix}/invalid-config-v3.txt"),
+        # install(EXPORT ... NAMESPACE beman::) without installing the config file
+        Path(f"{invalid_prefix}/invalid-config-v4.txt"),
+        # beman_install_library() without the library target in TARGETS
+        Path(f"{invalid_prefix}/invalid-config-v5.txt"),
+        # beman_install_library() with a NAMESPACE other than beman::
+        Path(f"{invalid_prefix}/invalid-config-v6.txt"),
+        # Hand-written config package without EXPORT_NAME <short_name>
+        Path(f"{invalid_prefix}/invalid-config-v7.txt"),
+        # Hand-written config package: beman:: namespace on a different export set
+        Path(f"{invalid_prefix}/invalid-config-v8.txt"),
+        # beman_install_library() with an unresolvable package name
+        Path(f"{invalid_prefix}/invalid-config-v9.txt"),
+        # beman_install_library() only inside a function that is never called
+        Path(f"{invalid_prefix}/invalid-config-v10.txt"),
+        # beman_install_library() only inside if(FALSE) / elseif(0)
+        Path(f"{invalid_prefix}/invalid-config-v11.txt"),
+        # Variable holds another name at the beman_install_library() call
+        Path(f"{invalid_prefix}/invalid-config-v12.txt"),
+        # beman_install_library() only inside while(FALSE)
+        Path(f"{invalid_prefix}/invalid-config-v13.txt"),
+        # Hand-written config package: a later EXPORT_NAME overrides <short_name>
+        Path(f"{invalid_prefix}/invalid-config-v14.txt"),
+        # Hand-written config package: config file installed with RENAME to another name
+        Path(f"{invalid_prefix}/invalid-config-v15.txt"),
+        # Function parameter shadows a caller variable of the same name
+        Path(f"{invalid_prefix}/invalid-config-v16.txt"),
+    ]
+
+    run_check_for_each_path(
+        False,
+        invalid_cmake_paths,
+        CMakeConfigCheck,
+        repo_info,
+        beman_standard_check_config,
+    )
+
+
+@pytest.mark.skip(reason="not implemented")
+def test__cmake_config__fix_inplace(repo_info, beman_standard_check_config):
+    """
+    Test that the fix method corrects an invalid CMakeLists.txt file.
+    Note: Skipping this test as it is not implemented.
+    """
+    pass
