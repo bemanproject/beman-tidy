@@ -34,18 +34,21 @@ jobs:
           uv tool install --force dist/*.whl
           beman-tidy --help
 
-      - name: Run installed beman-tidy on cookiecutter output
+      - name: Run installed beman-tidy on copier output
         run: |
           git clone --depth=1 https://github.com/bemanproject/exemplar.git exemplar_repo
           cd exemplar_repo
           git config user.email "actions@github.com"
           git config user.name "GitHub Actions"
-          ./stamp.sh project_name="cookiecutter_test" description="Test project" --no-input
+          ./stamp.sh --defaults \
+            --data project_name=copier_test \
+            --data maintainer=bemanproject \
+            --data paper=P0000R0 \
+            --data description="Test project"
           git remote remove origin
-          sed -i '/disabled_rules:/a \  - release.godbolt_trunk_version\n  - readme.implements' .beman-tidy.yaml
           cd ..
-          mv exemplar_repo cookiecutter_test
-          cd cookiecutter_test
+          mv exemplar_repo copier_test
+          cd copier_test
           beman-tidy --verbose --require-all .
 
   create-issue-when-fault:
