@@ -168,11 +168,25 @@ class CMakeDefaultCheck(CMakeBaseCheck):
             return False
         return True
 
-    def _has_unconditional_library_target(self, ast_tree):
-        for item in ast_tree:
+    def _always_builds_library(self, nodes):
+        """
+        True if every path through nodes reaches add_library(<library_name>):
+        directly, or through an if() whose branches (including else()) all do.
+        elseif() is an If node nested in if_false.
+        """
+        for item in nodes or []:
             if isinstance(item, Command) and self._is_library_add_library_command(item):
                 return True
+            if (
+                isinstance(item, If)
+                and self._always_builds_library(item.if_true)
+                and self._always_builds_library(item.if_false)
+            ):
+                return True
         return False
+
+    def _has_unconditional_library_target(self, ast_tree):
+        return self._always_builds_library(ast_tree)
 
     def _get_option_defaults(self, ast_tree):
         options = {}

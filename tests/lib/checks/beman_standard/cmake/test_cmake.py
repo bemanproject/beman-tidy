@@ -39,6 +39,10 @@ def test__cmake_default__valid(repo_info, beman_standard_check_config):
     valid_cmake_paths = [
         # CMakeLists.txt from beman.exemplar
         Path(f"{valid_prefix}/valid-default-v1.txt"),
+        # if()/else() that adds the library in both branches (modules toggle)
+        Path(f"{valid_prefix}/valid-default-v2.txt"),
+        # if()/elseif()/else() that adds the library in every branch
+        Path(f"{valid_prefix}/valid-default-v3.txt"),
     ]
 
     run_check_for_each_path(
@@ -59,6 +63,10 @@ def test__cmake_default__invalid(repo_info, beman_standard_check_config):
         Path(f"{invalid_prefix}/invalid-default-v1.txt"),
         # CMakeLists.txt with library only inside if()
         Path(f"{invalid_prefix}/invalid-default-v2.txt"),
+        # if()/elseif() without else(): no branch adds the library when both are false
+        Path(f"{invalid_prefix}/invalid-default-v3.txt"),
+        # if()/else() where the else() branch adds only an alias
+        Path(f"{invalid_prefix}/invalid-default-v4.txt"),
     ]
 
     run_check_for_each_path(
