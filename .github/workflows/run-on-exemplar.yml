@@ -34,7 +34,7 @@ jobs:
           uv tool install --force dist/*.whl
           beman-tidy --help
 
-      - name: Run installed beman-tidy on copier output
+      - name: Prepare copier output
         run: |
           git clone --depth=1 https://github.com/bemanproject/exemplar.git exemplar_repo
           cd exemplar_repo
@@ -48,8 +48,16 @@ jobs:
           git remote remove origin
           cd ..
           mv exemplar_repo copier_test
-          cd copier_test
-          beman-tidy --verbose --require-all .
+
+      - name: Build copier output
+        working-directory: copier_test
+        run: |
+          cmake -S . -B build
+          cmake --build build
+
+      - name: Run installed beman-tidy on copier output
+        working-directory: copier_test
+        run: beman-tidy --verbose --require-all .
 
   create-issue-when-fault:
     needs: [run_on_exemplar]
