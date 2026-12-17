@@ -17,8 +17,15 @@ permissions:
 
 jobs:
   run_on_exemplar:
-    name: Run on beman.exemplar
-    runs-on: ubuntu-latest
+    name: Run on beman.exemplar (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
