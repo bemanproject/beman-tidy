@@ -56,6 +56,22 @@ jobs:
           cd ..
           mv exemplar_repo copier_test
 
+      - name: Install GoogleTest (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtest-dev
+
+      - name: Install GoogleTest (macOS)
+        if: runner.os == 'macOS'
+        run: brew install googletest
+
+      - name: Install GoogleTest (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          vcpkg install gtest:x64-windows-static-md
+          echo "CMAKE_PREFIX_PATH=$VCPKG_INSTALLATION_ROOT/installed/x64-windows-static-md" >> "$GITHUB_ENV" # Let CMake find it
+
       - name: Build copier output
         working-directory: copier_test
         run: |
