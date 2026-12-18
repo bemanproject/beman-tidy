@@ -41,7 +41,7 @@ jobs:
           uv tool install --force dist/*.whl
           beman-tidy --help
 
-      - name: Run installed beman-tidy on copier output
+      - name: Prepare copier output
         run: |
           git clone --depth=1 https://github.com/bemanproject/exemplar.git exemplar_repo
           cd exemplar_repo
@@ -55,8 +55,32 @@ jobs:
           git remote remove origin
           cd ..
           mv exemplar_repo copier_test
-          cd copier_test
-          beman-tidy --verbose --require-all .
+
+      - name: Install GoogleTest (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtest-dev
+
+      - name: Install GoogleTest (macOS)
+        if: runner.os == 'macOS'
+        run: brew install googletest
+
+      - name: Install GoogleTest (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          vcpkg install gtest:x64-windows-static-md
+          echo "CMAKE_PREFIX_PATH=$VCPKG_INSTALLATION_ROOT/installed/x64-windows-static-md" >> "$GITHUB_ENV" # Let CMake find it
+
+      - name: Build copier output
+        working-directory: copier_test
+        run: |
+          cmake -S . -B build -DCMAKE_CXX_STANDARD=20
+          cmake --build build
+
+      - name: Run installed beman-tidy on copier output
+        working-directory: copier_test
+        run: beman-tidy --verbose --require-all .
 
   create-issue-when-fault:
     needs: [run_on_exemplar]
