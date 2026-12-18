@@ -75,7 +75,7 @@ jobs:
       - name: Build copier output
         working-directory: copier_test
         run: |
-          cmake -S . -B build
+          cmake -S . -B build -DCMAKE_CXX_STANDARD=20
           cmake --build build
 
       - name: Run installed beman-tidy on copier output
