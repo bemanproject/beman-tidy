@@ -153,7 +153,7 @@ class DirectoryTestsCheck(BemanTreeDirectoryCheck):
         for p in self.repo_path.rglob("*.test.*"):
             rel_p = p.relative_to(self.repo_path).as_posix()
             if not any(excluded in rel_p for excluded in exclude_dirs):
-                if not is_ignored(self.repo_info, p.relative_to(self.repo_path)):
+                if not is_ignored(self.repo_info, p.relative_to(self.repo_path), rule_name=self.name):
                     misplaced_test_files.append(p)
 
         # Check if any test files are misplaced outside the excluded directories.
@@ -259,7 +259,7 @@ class DirectoryDocsCheck(DirectoryBaseCheck):
             for p in self.repo_path.rglob("*.md")
             if not any(excluded in p.relative_to(self.repo_path).as_posix().split('/') for excluded in exclude_dirs)
             and p.name not in tolerated_files
-            and not is_ignored(self.repo_info, p.relative_to(self.repo_path))
+            and not is_ignored(self.repo_info, p.relative_to(self.repo_path), rule_name=self.name)
         ]
 
         # Check if any MD files are misplaced.
@@ -329,7 +329,7 @@ class DirectoryPapersCheck(DirectoryBaseCheck):
                 if (
                     not any(excluded in p.relative_to(self.repo_path).as_posix() for excluded in exclude_dirs)
                     and p.name not in tolerated_files
-                    and not is_ignored(self.repo_info, p.relative_to(self.repo_path))
+                    and not is_ignored(self.repo_info, p.relative_to(self.repo_path), rule_name=self.name)
                 ):
                     misplaced_paper_files.append(p)
 

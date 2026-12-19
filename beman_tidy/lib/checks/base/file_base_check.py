@@ -53,7 +53,7 @@ class FileBaseCheck(BaseCheck):
         """
         if super().should_skip():
             return True
-        return is_ignored(self.repo_info, self.relative_path)
+        return is_ignored(self.repo_info, self.relative_path, rule_name=self.name)
 
     @abstractmethod
     def check(self):
@@ -189,7 +189,7 @@ class BatchFileBaseCheck(BaseCheck):
         self._validate()
         assert self.file_path_generator is not None
 
-        ignores = get_ignore_matcher(self.repo_info)
+        ignores = get_ignore_matcher(self.repo_info, rule_name=self.name)
 
         all_files = self.file_path_generator(self.repo_path, ignores=ignores)
         all_successful = True

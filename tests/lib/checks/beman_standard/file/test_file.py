@@ -26,6 +26,21 @@ def test__file_copyright__valid(repo_info, beman_standard_check_config):
     check = FileCopyrightCheck(repo_info, beman_standard_check_config)
     assert check.check() is True
 
+def test__rule_ignored_paths__file_copyright(repo_info, beman_standard_check_config, tmp_path):
+    spdx = "// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n"
+    (tmp_path / "good.hpp").write_text(spdx)
+    # A late SPDX identifier and a copyright notice violate both rules.
+    (tmp_path / "legacy.hpp").write_text(
+        "\n" * FileLicenseIdCheck.SPDX_MAX_LINE + spdx + "// Copyright 2025 Example\n"
+    )
+    repo = dict(repo_info, top_level=tmp_path, config={})
+    assert FileCopyrightCheck(repo, beman_standard_check_config).check() is False
+
+    repo["config"] = {"rule_ignored_paths": {"file.copyright": ["legacy.hpp"]}}
+    assert FileCopyrightCheck(repo, beman_standard_check_config).check() is True
+    assert FileLicenseIdCheck(repo, beman_standard_check_config).check() is False
+
+
 def test__file_copyright__invalid(repo_info, beman_standard_check_config):
     repo_info["top_level"] = invalid_prefix
     check = FileCopyrightCheck(repo_info, beman_standard_check_config)

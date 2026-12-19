@@ -325,7 +325,7 @@ class CMakeUseFindPackageCheck(BaseCheck):
         Paths ignored by the repository (built-in ignores such as build/,
         ignored_paths, .gitignore) are skipped.
         """
-        ignores = get_ignore_matcher(self.repo_info)
+        ignores = get_ignore_matcher(self.repo_info, rule_name=self.name)
         candidates = get_matched_paths(self.repo_path, {".txt", ".cmake"}, ignores=ignores)
         return [
             self.repo_path / relative_path
@@ -778,7 +778,7 @@ class CMakePassiveProjectsCheck(BaseCheck):
             text = lines[index]
 
     def check(self):
-        ignores = get_ignore_matcher(self.repo_info)
+        ignores = get_ignore_matcher(self.repo_info, rule_name=self.name)
         cmake_files = get_cmake_files(self.repo_path, ignores=ignores)
 
         all_passed = True
@@ -1348,7 +1348,7 @@ class CMakePassiveTargetsCheck(BaseCheck):
                 pass
             return {rel_path: content}
 
-        ignores = get_ignore_matcher(self.repo_info)
+        ignores = get_ignore_matcher(self.repo_info, rule_name=self.name)
         result = {}
         for rel_path in get_cmake_files(self.repo_path, ignores=ignores):
             abs_path = self.repo_path / rel_path
@@ -1699,7 +1699,7 @@ class CMakeNoSingleUseVarsCheck(CMakeBaseCheck):
             return []
 
         commands = []
-        ignores = get_ignore_matcher(self.repo_info)
+        ignores = get_ignore_matcher(self.repo_info, rule_name=self.name)
         for relative_path in get_cmake_files(self.repo_path, ignores=ignores):
             if relative_path == root_cmake:
                 continue
@@ -1830,7 +1830,7 @@ class CMakeAvoidPassthroughsCheck(CMakeBaseCheck):
             return []
 
         passthrough_files = []
-        ignores = get_ignore_matcher(self.repo_info)
+        ignores = get_ignore_matcher(self.repo_info, rule_name=self.name)
         for relative_path in get_cmakelists_files(self.repo_path, ignores=ignores):
             path = self.repo_path / relative_path
             if path == root_cmakelists:

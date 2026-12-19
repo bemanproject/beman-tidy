@@ -6,7 +6,11 @@ import sys
 import yaml
 import logging
 
+from functools import lru_cache
 from pathlib import Path
+
+from pathspec import GitIgnoreSpec
+
 from beman_tidy.lib.utils import ignore
 from beman_tidy.lib.utils.logger_config import setup_logging
 
@@ -29,8 +33,6 @@ def validate_config(config):
         logging.error(f"Error: 'ignored_paths' in .beman-tidy.yaml must be a list, but got {type(ignored_paths).__name__}.")
         return False
 
-    mandatory_files = {"README.md", "LICENSE"}
-
     for path in ignored_paths:
         if not isinstance(path, str):
             logging.error(f"Error: Invalid entry in 'ignored_paths': {path}. Must be a string.")
@@ -38,7 +40,7 @@ def validate_config(config):
 
         clean_path = path.rstrip("/")
         # Check for exact match
-        if clean_path in mandatory_files:
+        if clean_path in ignore.MANDATORY_PATHS:
             logging.error(f"Error: Cannot ignore mandatory file '{clean_path}' in .beman-tidy.yaml")
             return False
         
@@ -47,6 +49,9 @@ def validate_config(config):
             logging.error("Error: Cannot ignore root directory in .beman-tidy.yaml")
             return False
              
+    if not _validate_rule_ignored_paths(config):
+        return False
+
     if not _validate_disabled_rules(config):
         return False
 
@@ -69,6 +74,27 @@ def _validate_use_gitignore(config):
         logging.error(f"Error: 'use_gitignore' in .beman-tidy.yaml must be a boolean, but got {type(use_gitignore).__name__}.")
         return False
 
+    return True
+
+
+def _validate_rule_ignored_paths(config):
+    entries = config.get("rule_ignored_paths", {})
+    if not isinstance(entries, dict):
+        logging.error("'rule_ignored_paths' must be a mapping of rule names to lists of paths.")
+        return False
+
+    for rule, paths in entries.items():
+        if not isinstance(rule, str) or not isinstance(paths, list):
+            logging.error("Invalid 'rule_ignored_paths' entry for %r. Expected a string key and a list.", rule)
+            return False
+        for path in paths:
+            if not isinstance(path, str) or path.lstrip().startswith("!"):
+                logging.error("'rule_ignored_paths' for %r accepts only string exclusions, got %r.", rule, path)
+                return False
+            clean_path = path.rstrip("/")
+            if clean_path in ignore.MANDATORY_PATHS or clean_path in ("", "."):
+                logging.error("Cannot ignore mandatory files or the root in 'rule_ignored_paths' for %r: %r", rule, path)
+                return False
     return True
 
 
@@ -130,6 +156,16 @@ def get_disabled_rules(repo_info, known_rule_names):
     return all_matched
 
 
+def warn_unknown_rule_ignored_paths(repo_info, known_rule_names):
+    """Report unmatched patterns once, before checks start scanning files."""
+    for pattern in repo_info.get("config", {}).get("rule_ignored_paths", {}):
+        if not any(fnmatch.fnmatchcase(name, pattern) for name in known_rule_names):
+            logging.warning(
+                "Warning: rule_ignored_paths pattern '%s' does not match any known rule. Skipping.",
+                pattern,
+            )
+
+
 def is_rule_disabled(rule_name, disabled_rules):
     """
     Check if a specific rule name is in the set of disabled rules.
@@ -182,21 +218,50 @@ def load_repo_config(repo_path, config_path=None):
     return merged_config
 
 
-def get_ignore_matcher(repo_info):
+class _RuleIgnoreMatcher(ignore.IgnoreMatcher):
+    """Apply additional exclusions without changing the cached repository matcher."""
+
+    def __init__(self, base, patterns):
+        self.base = base
+        super().__init__(base.root, [(".", GitIgnoreSpec.from_lines(patterns))])
+
+    def is_ignored(self, relative_path, is_dir=None):
+        return self.base.is_ignored(relative_path, is_dir) or super().is_ignored(
+            relative_path, is_dir
+        )
+
+
+@lru_cache(maxsize=128)
+def _get_rule_ignore_matcher(base, patterns):
+    # Batch checks also call should_skip for each file they discover.
+    return _RuleIgnoreMatcher(base, patterns)
+
+
+def get_ignore_matcher(repo_info, rule_name=None):
     """
     Returns the IgnoreMatcher for the repository, combining the built-in ignores,
     the configured 'ignored_paths' and - unless 'use_gitignore' is false - the
-    .gitignore files of the repository.
+    .gitignore files of the repository. Matching rules add exclusions independently.
     """
     config = repo_info.get("config", {})
-    return ignore.get_ignore_matcher(
+    base = ignore.get_ignore_matcher(
         repo_info.get("top_level", "."),
         config.get("ignored_paths") or [],
         config.get("use_gitignore", DEFAULT_USE_GITIGNORE),
     )
+    if rule_name is None:
+        return base
+
+    patterns = tuple(
+        path
+        for rule, paths in config.get("rule_ignored_paths", {}).items()
+        if fnmatch.fnmatchcase(rule_name, rule)
+        for path in paths
+    )
+    return _get_rule_ignore_matcher(base, patterns) if patterns else base
 
 
-def is_ignored(repo_info, relative_path, is_dir=None):
+def is_ignored(repo_info, relative_path, is_dir=None, rule_name=None):
     """
     Check if a given path is ignored by the configuration.
     A path can be a file or a directory.
@@ -204,4 +269,4 @@ def is_ignored(repo_info, relative_path, is_dir=None):
 
     @param is_dir: Whether the path is a directory. Determined from disk when None.
     """
-    return get_ignore_matcher(repo_info).is_ignored(relative_path, is_dir=is_dir)
+    return get_ignore_matcher(repo_info, rule_name).is_ignored(relative_path, is_dir=is_dir)
