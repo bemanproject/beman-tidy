@@ -9,6 +9,7 @@ from beman_tidy.lib.utils.config import (
     get_default_config_path,
     get_disabled_rules,
     is_rule_disabled,
+    warn_unknown_mapped_rules,
     _validate_disabled_rules
 )
 
@@ -44,6 +45,23 @@ def test_validate_disabled_rules_invalid_entry(capsys):
     """Test that validation fails if disabled_rules contains non-string entries."""
     config = {
         "disabled_rules": [123]
+    }
+    assert _validate_disabled_rules(config) is False
+    captured = capsys.readouterr()
+    assert "Error: Invalid entry in 'disabled_rules'" in captured.out
+
+def test_validate_disabled_rules_mapped_to_paths():
+    """Test that a rule mapped to a list of paths passes validation."""
+    config = {
+        "disabled_rules": ["readme.title", {"file.copyright": ["third_party/"], "cmake.*": ["examples/"]}]
+    }
+    assert _validate_disabled_rules(config) is True
+
+@pytest.mark.parametrize("paths", [None, "third_party/", [123]])
+def test_validate_disabled_rules_invalid_paths(paths, capsys):
+    """Test that validation fails if a rule is not mapped to a list of paths."""
+    config = {
+        "disabled_rules": [{"file.copyright": paths}]
     }
     assert _validate_disabled_rules(config) is False
     captured = capsys.readouterr()
@@ -105,6 +123,43 @@ def test_get_disabled_rules_unmatched_warning(capsys):
     assert "Warning: disabled_rules pattern 'repository.*' does not match any known rule" in captured.out
 
 
+
+def test_get_disabled_rules_mapped_to_paths():
+    """Test that a rule mapped to paths is not disabled entirely."""
+    repo_info = {"config": {"disabled_rules": ["readme.title", {"cmake.*": ["examples/"]}]}}
+    result = get_disabled_rules(repo_info, SAMPLE_KNOWN_RULES)
+    assert result == {"readme.title"}
+
+def test_get_disabled_rules_negation():
+    """Test that a negated pattern re-enables a rule."""
+    repo_info = {"config": {"disabled_rules": ["readme.*", "!readme.badges"]}}
+    result = get_disabled_rules(repo_info, SAMPLE_KNOWN_RULES)
+    assert result == {"readme.title", "readme.implements", "readme.library_status"}
+
+def test_get_disabled_rules_keep_pattern_list_order():
+    """Test that the pattern order is not rearranged: the last match wins."""
+    repo_info = {"config": {"disabled_rules": ["!readme.badges", "readme.*"]}}
+    result = get_disabled_rules(repo_info, SAMPLE_KNOWN_RULES)
+    assert "readme.badges" in result
+
+def test_get_disabled_rules_unmatched_negation_warning(capsys):
+    """Test that a negated pattern that matches no known rule produces a warning."""
+    repo_info = {"config": {"disabled_rules": ["readme.*", "!readme.badgs"]}}
+    get_disabled_rules(repo_info, SAMPLE_KNOWN_RULES)
+    captured = capsys.readouterr()
+    assert "Warning: disabled_rules pattern '!readme.badgs' does not match any known rule" in captured.out
+
+def test_warn_unknown_mapped_rules(capsys):
+    """Test that rules mapped to paths that match no known rule produce a warning."""
+    repo_info = {"config": {
+        "ignored_paths": [{"docs/": ["readme.*", "file.copyrite"]}],
+        "disabled_rules": [{"readme.titel": ["docs/"]}],
+    }}
+    warn_unknown_mapped_rules(repo_info, SAMPLE_KNOWN_RULES)
+    captured = capsys.readouterr()
+    assert "Warning: rule pattern 'file.copyrite' does not match any known rule" in captured.out
+    assert "Warning: rule pattern 'readme.titel' does not match any known rule" in captured.out
+    assert "'readme.*'" not in captured.out
 
 def test_is_rule_disabled():
     """Test the is_rule_disabled helper function."""

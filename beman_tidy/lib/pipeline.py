@@ -6,7 +6,7 @@ import logging
 
 from .checks.system.registry import get_registered_beman_standard_checks
 from .checks.system.git import DisallowFixInplaceAndUnstagedChangesCheck
-from .utils.config import get_disabled_rules, is_rule_disabled
+from .utils.config import get_disabled_rules, is_rule_disabled, warn_unknown_mapped_rules
 from .utils.string import (
     red_color,
     green_color,
@@ -133,6 +133,7 @@ def run_checks_pipeline(checks_to_run, args, beman_standard_check_config):
 
         # Resolve disabled from config.
         disabled_rules = get_disabled_rules(args.repo_info, beman_standard_check_config.keys())
+        warn_unknown_mapped_rules(args.repo_info, beman_standard_check_config.keys())
 
         # Run the checks.
         for check_name in checks_to_run:
