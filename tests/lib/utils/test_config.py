@@ -35,6 +35,33 @@ def test_validate_config_ignored_paths_invalid_entry(capsys):
     captured = capsys.readouterr()
     assert "Error: Invalid entry in 'ignored_paths'" in captured.out
 
+def test_validate_config_ignored_paths_mapped_to_rules():
+    """Test that paths in ignored_paths can be mapped to lists of rules."""
+    config = {
+        "ignored_paths": ["build/", {"third_party/": ["file.copyright", "cmake.*"], "vendor/": ["file.names"]}]
+    }
+    assert validate_config(config) is True
+
+@pytest.mark.parametrize("rules", [None, "file.copyright", [123]])
+def test_validate_config_ignored_paths_invalid_rules(rules, capsys):
+    """Test that validation fails if a path is not mapped to a list of rule names."""
+    config = {
+        "ignored_paths": [{"third_party/": rules}]
+    }
+    assert validate_config(config) is False
+    captured = capsys.readouterr()
+    assert "Error: Invalid entry in 'ignored_paths'" in captured.out
+
+@pytest.mark.parametrize("config", [
+    {"ignored_paths": [{"README.md": ["readme.title"]}]},
+    {"disabled_rules": [{"readme.title": ["README.md"]}]},
+])
+def test_validate_config_mandatory_file_mapped(config, capsys):
+    """Test that validation fails if a mandatory file is ignored for some rules."""
+    assert validate_config(config) is False
+    captured = capsys.readouterr()
+    assert "Error: Cannot ignore mandatory file 'README.md'" in captured.out
+
 def test_validate_config_mandatory_file_ignored(capsys):
     """Test that validation fails if a mandatory file is ignored."""
     config = {
