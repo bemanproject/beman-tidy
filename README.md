@@ -224,6 +224,21 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
   2. the `.gitignore` files of the repository, deepest directory first
   3. beman-tidy's built-in ignores (`build/`, `.git/`, `__pycache__/`, IDE directories, ...)
 
+- `rule_ignored_paths` maps exact check names or glob patterns such as `file.*` and `*.copyright` to lists of paths. For example, to skip copyright checks on third-party code while still checking its license identifiers, use the `file.copyright` entry below.
+
+  ```yaml
+  rule_ignored_paths:
+    file.copyright:
+      - third_party/
+      - "**/vendor/**"
+    file.license_id:
+      - include/beman/exemplar/legacy.hpp
+    "cmake.*":
+      - extras/generated/
+  ```
+
+  All matching entries add exclusions using the same `.gitignore` syntax as `ignored_paths`. Only `ignored_paths` accepts `!` re-includes. Mandatory files remain checked. A rule name or glob that matches no known check produces a warning.
+
 - `disabled_rules` - A list of rule names (or patterns) to be completely skipped during checks.
   - To disable a specific rule, provide its exact name (e.g., `readme.title`).
   - To disable all rules in a category, use a glob pattern with `*` (e.g., `readme.*` to skip all readme checks).
@@ -255,7 +270,7 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
 - Why do I see "not implemented" in the summary?
   - The check exists in the Beman Standard snapshot but does not yet have an implemented checker.
 - How do I ignore files/directories?
-  - Use `ignored_paths` in `.beman-tidy.yaml`. Entries use `.gitignore` pattern syntax.
+  - In `.beman-tidy.yaml`, `ignored_paths` excludes a path from every check and `rule_ignored_paths` excludes it only from the named checks.
 - Why is a file in my repository not being checked at all?
   - It is probably matched by your `.gitignore`, which beman-tidy honors by default. Set `use_gitignore: false` in `.beman-tidy.yaml` to check ignored files too, or re-include a single path with a `!` entry in `ignored_paths`.
 - How do I disable specific rules?

@@ -495,6 +495,22 @@ def test__cmake_avoid_passthroughs__valid(repo_info, beman_standard_check_config
     )
 
 
+@pytest.mark.parametrize(
+    "rule, expected",
+    [("cmake.avoid_passthroughs", True), ("cmake.passive_targets", False)],
+)
+def test__rule_ignored_paths__cmake_avoid_passthroughs(
+    repo_info, beman_standard_check_config, rule, expected
+):
+    run_check_for_each_path(
+        expected,
+        [Path(valid_prefix) / "valid-avoid_passthroughs-repo-v1"],
+        CMakeAvoidPassthroughsCheck,
+        dict(repo_info, config={"rule_ignored_paths": {rule: ["third_party/"]}}),
+        beman_standard_check_config,
+    )
+
+
 def test__cmake_avoid_passthroughs__invalid(repo_info, beman_standard_check_config):
     """
     Test that an invalid CMakeLists.txt file fails the cmake.avoid_passthroughs check.
