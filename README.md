@@ -192,6 +192,7 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
   - To ignore a specific file, provide its full path relative to the repository root.
   - To ignore a directory, provide the path to that directory. This will ignore the directory itself and all files and subdirectories within it. A trailing slash (`/`) is optional.
   - A pattern without a `/` matches at any depth, so `detail` ignores every `detail` entry in the repository, while `/detail` only ignores the one in the root.
+  - To ignore a path only for some rules, map it to a list of rule names or patterns (e.g., `file.*`).
 
 - Example:
   ```yaml
@@ -207,6 +208,9 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
 
     # Checks one file anyway, even though the pattern above covers it
     - "!include/beman/optional/generated/api.hpp"
+
+    # Ignores a directory only for the copyright check
+    - include/beman/optional/detail/stl_interfaces/: [file.copyright]
   ```
 
 - `use_gitignore` - Whether the `.gitignore` files of the repository are honored. Defaults to `true`.
@@ -225,9 +229,11 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
   3. beman-tidy's built-in ignores (`build/`, `.git/`, `__pycache__/`, IDE directories, ...)
 
 - `disabled_rules` - A list of rule names (or patterns) to be completely skipped during checks.
+  - Entries use [`.gitignore` pattern syntax](https://git-scm.com/docs/gitignore#_pattern_format), matched against rule names: wildcards (`*`, `?`, `[abc]`) and a leading `!` to re-enable a rule.
   - To disable a specific rule, provide its exact name (e.g., `readme.title`).
   - To disable all rules in a category, use a glob pattern with `*` (e.g., `readme.*` to skip all readme checks).
   - To disable a specific rule across all categories, use `*.rule_name` (e.g., `*.title`).
+  - To disable a rule only for some paths, map it to a list of `ignored_paths` patterns.
   - Unknown patterns that don't match any known rule will produce a warning and be skipped.
   - Disabled rules appear as "disabled" in the summary and are excluded from coverage calculations.
 
@@ -240,8 +246,14 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
     # Disable all readme checks
     - readme.*
 
+    # Checks the badges though, overriding the row above
+    - "!readme.badges"
+
     # Disable all rules named "title" across categories
     - "*.title"
+
+    # Disable all cmake checks only for the examples
+    - cmake.*: [examples/]
   ```
 
 ## Fix-inplace Status

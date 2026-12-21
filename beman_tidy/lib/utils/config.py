@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-import fnmatch
 import sys
 import yaml
 import logging
 
 from pathlib import Path
+from pathspec import GitIgnoreSpec
 from beman_tidy.lib.utils import ignore
 from beman_tidy.lib.utils.logger_config import setup_logging
 
 setup_logging()
+
+IGNORED_PATHS_KEY = "ignored_paths"
+DISABLED_RULES_KEY = "disabled_rules"
+USE_GITIGNORE_KEY = "use_gitignore"
 
 # .gitignore is honored unless the repository configuration opts out.
 DEFAULT_USE_GITIGNORE = True
@@ -21,19 +25,26 @@ def validate_config(config):
     Ensures mandatory files are not ignored.
     Returns True if valid, False otherwise.
     """
-    ignored_paths = config.get("ignored_paths")
+    ignored_paths = config.get(IGNORED_PATHS_KEY)
     if ignored_paths is None:
         ignored_paths = []
 
     if not isinstance(ignored_paths, list):
-        logging.error(f"Error: 'ignored_paths' in .beman-tidy.yaml must be a list, but got {type(ignored_paths).__name__}.")
+        logging.error(f"Error: '{IGNORED_PATHS_KEY}' in .beman-tidy.yaml must be a list, but got {type(ignored_paths).__name__}.")
+        return False
+
+    for entry in ignored_paths:
+        if isinstance(entry, dict) and not _validate_mapping(entry, IGNORED_PATHS_KEY):
+            return False
+
+    if not _validate_disabled_rules(config):
         return False
 
     mandatory_files = {"README.md", "LICENSE"}
 
-    for path in ignored_paths:
+    for path, _ in _get_ignore_entries(config):
         if not isinstance(path, str):
-            logging.error(f"Error: Invalid entry in 'ignored_paths': {path}. Must be a string.")
+            logging.error(f"Error: Invalid entry in '{IGNORED_PATHS_KEY}': {path}. Must be a string.")
             return False
 
         clean_path = path.rstrip("/")
@@ -47,12 +58,21 @@ def validate_config(config):
             logging.error("Error: Cannot ignore root directory in .beman-tidy.yaml")
             return False
              
-    if not _validate_disabled_rules(config):
-        return False
-
     if not _validate_use_gitignore(config):
         return False
 
+    return True
+
+
+def _validate_mapping(entry, key):
+    """
+    Validate an entry of 'ignored_paths' or 'disabled_rules' that maps names to lists of names.
+    Returns True if valid, False otherwise.
+    """
+    for names in entry.values():
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            logging.error(f"Error: Invalid entry in '{key}': {entry}. Must map to a list of strings.")
+            return False
     return True
 
 
@@ -61,12 +81,12 @@ def _validate_use_gitignore(config):
     Validate the 'use_gitignore' configuration.
     Returns True if valid, False otherwise.
     """
-    use_gitignore = config.get("use_gitignore")
+    use_gitignore = config.get(USE_GITIGNORE_KEY)
     if use_gitignore is None:
         return True
 
     if not isinstance(use_gitignore, bool):
-        logging.error(f"Error: 'use_gitignore' in .beman-tidy.yaml must be a boolean, but got {type(use_gitignore).__name__}.")
+        logging.error(f"Error: '{USE_GITIGNORE_KEY}' in .beman-tidy.yaml must be a boolean, but got {type(use_gitignore).__name__}.")
         return False
 
     return True
@@ -77,7 +97,7 @@ def _validate_disabled_rules(config):
     Validate the 'disabled_rules' configuration.
     Returns True if valid, False otherwise.
     """
-    disabled_rules = config.get("disabled_rules")
+    disabled_rules = config.get(DISABLED_RULES_KEY)
     if disabled_rules is None:
         disabled_rules = []
 
@@ -85,12 +105,15 @@ def _validate_disabled_rules(config):
         return True
 
     if not isinstance(disabled_rules, list):
-        logging.error(f"Error: 'disabled_rules' in .beman-tidy.yaml must be a list, but got {type(disabled_rules).__name__}.")
+        logging.error(f"Error: '{DISABLED_RULES_KEY}' in .beman-tidy.yaml must be a list, but got {type(disabled_rules).__name__}.")
         return False
 
     for entry in disabled_rules:
-        if not isinstance(entry, str):
-            logging.error(f"Error: Invalid entry in 'disabled_rules': {entry}. Must be a string.")
+        if isinstance(entry, dict):
+            if not _validate_mapping(entry, DISABLED_RULES_KEY):
+                return False
+        elif not isinstance(entry, str):
+            logging.error(f"Error: Invalid entry in '{DISABLED_RULES_KEY}': {entry}. Must be a string.")
             return False
 
     return True
@@ -100,6 +123,8 @@ def get_disabled_rules(repo_info, known_rule_names):
     """
     Get the expanded set of disabled rule names from the configuration.
     Resolves glob patterns against the known rule names.
+    Later overrides earlier (like in gitignore).
+    Warns about the rule names in 'ignored_paths' and 'disabled_rules' that match no known rule.
     Returns an empty set if no disabled_rules are configured.
 
     @param repo_info: The repository info dict containing the config.
@@ -107,27 +132,16 @@ def get_disabled_rules(repo_info, known_rule_names):
     @return: A set of rule names to disable.
     """
     config = repo_info.get("config", {})
-    raw_patterns = config.get("disabled_rules") or []
-    if not raw_patterns:
-        return set()
+    patterns = [pattern for pattern in config.get(DISABLED_RULES_KEY) or [] if isinstance(pattern, str)]
+    keyed_patterns = [(DISABLED_RULES_KEY, pattern) for pattern in patterns]
+    for key in (IGNORED_PATHS_KEY, DISABLED_RULES_KEY):
+        keyed_patterns += [(key, rule) for _, rules in _get_ignore_entries({key: config.get(key)}) for rule in rules or []]
 
-    all_matched = set()
-    for pattern in raw_patterns:
-        if "*" in pattern:
-            # Expand glob pattern
-            matched = {name for name in known_rule_names if fnmatch.fnmatchcase(name, pattern)}
-            if not matched:
-                logging.warning(f"Warning: disabled_rules pattern '{pattern}' does not match any known rule. Skipping.")
-            else:
-                all_matched.update(matched)
-        else:
-            # Exact match
-            if pattern in known_rule_names:
-                all_matched.add(pattern)
-            else:
-                logging.warning(f"Warning: disabled_rules pattern '{pattern}' does not match any known rule. Skipping.")
+    for key, pattern in dict.fromkeys(keyed_patterns):
+        if not any(_matches_rule(name, [pattern.removeprefix("!")]) for name in known_rule_names):
+            logging.warning(f"Warning: {key} pattern '{pattern}' does not match any known rule. Skipping.")
 
-    return all_matched
+    return {name for name in known_rule_names if _matches_rule(name, patterns)}
 
 
 def is_rule_disabled(rule_name, disabled_rules):
@@ -137,11 +151,54 @@ def is_rule_disabled(rule_name, disabled_rules):
     return rule_name in disabled_rules
 
 
+def _matches_rule(rule_name, patterns):
+    """
+    Check if a rule name matches the given rule names or patterns, in .gitignore syntax.
+    """
+    return rule_name is not None and GitIgnoreSpec.from_lines(patterns).match_file(rule_name)
+
+
+def _get_ignore_entries(config):
+    """
+    Get 'ignored_paths' and the paths of 'disabled_rules' as one ordered list of (path, rules),
+    where rules is None for a path ignored by all rules.
+    """
+    entries = []
+    for entry in config.get(IGNORED_PATHS_KEY) or []:
+        if isinstance(entry, dict):
+            entries.extend(entry.items())
+        else:
+            entries.append((entry, None))
+
+    for entry in config.get(DISABLED_RULES_KEY) or []:
+        if isinstance(entry, dict):
+            for rule, paths in entry.items():
+                entries.extend((path, [rule]) for path in paths)
+    return entries
+
+
+def get_ignored_paths(config, rule_name=None):
+    """
+    Get the paths ignored for a rule. Later overrides earlier (like in gitignore).
+    """
+    return [path for path, rules in _get_ignore_entries(config) if rules is None or _matches_rule(rule_name, rules)]
+
+
+def get_rule_repo_info(repo_info, rule_name):
+    """
+    Get the repository info as seen by a rule, with 'ignored_paths' resolved for that rule.
+    """
+    config = repo_info.get("config", {})
+    disabled_rules = [rule for rule in config.get(DISABLED_RULES_KEY) or [] if isinstance(rule, str)]
+    rule_config = {**config, IGNORED_PATHS_KEY: get_ignored_paths(config, rule_name), DISABLED_RULES_KEY: disabled_rules}
+    return {**repo_info, "config": rule_config}
+
+
 def get_default_config_path():
     """
     Returns the path to the default configuration file.
     """
-    return Path(__file__).parent.parent.parent / ".beman-standard.yaml"
+    return Path(__file__).parent.parent.parent / ".beman-tidy.yaml"
 
 
 def load_repo_config(repo_path, config_path=None):
@@ -191,8 +248,8 @@ def get_ignore_matcher(repo_info):
     config = repo_info.get("config", {})
     return ignore.get_ignore_matcher(
         repo_info.get("top_level", "."),
-        config.get("ignored_paths") or [],
-        config.get("use_gitignore", DEFAULT_USE_GITIGNORE),
+        get_ignored_paths(config),
+        config.get(USE_GITIGNORE_KEY, DEFAULT_USE_GITIGNORE),
     )
 
 
