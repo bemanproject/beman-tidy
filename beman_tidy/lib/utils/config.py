@@ -141,7 +141,7 @@ def get_default_config_path():
     """
     Returns the path to the default configuration file.
     """
-    return Path(__file__).parent.parent.parent / ".beman-standard.yaml"
+    return Path(__file__).parent.parent.parent / ".beman-tidy.yaml"
 
 
 def load_repo_config(repo_path, config_path=None):

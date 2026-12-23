@@ -78,6 +78,14 @@ def test_validate_config_use_gitignore(capsys):
     captured = capsys.readouterr()
     assert "Error: 'use_gitignore' in .beman-tidy.yaml must be a boolean" in captured.out
 
+def test_get_default_config_path():
+    """Test that the default config path points to beman_tidy/.beman-tidy.yaml."""
+    default_config_path = get_default_config_path()
+    assert default_config_path.name == ".beman-tidy.yaml"
+    assert default_config_path.parent.name == "beman_tidy"
+    assert default_config_path.is_file()
+
+
 def test_load_repo_config_default(tmp_path):
     """Test loading the default configuration file and merging with user config."""
     default_config_path = get_default_config_path()
@@ -95,6 +103,7 @@ def test_load_repo_config_default(tmp_path):
 
     config = load_repo_config(tmp_path)
     assert config == expected_config
+    assert "README.TITLE" not in config
 
 def test_load_repo_config_custom_path(tmp_path):
     """Test loading a configuration file from a custom path."""
