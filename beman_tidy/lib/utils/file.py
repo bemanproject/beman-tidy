@@ -25,7 +25,7 @@ def get_cpp_source_extensions():
     """
     Returns a set of common C++ source file extensions.
     """
-    return {".cpp", ".cxx", ".cc", ".c"}
+    return {".cpp", ".cxx", ".cc", ".c", ".cppm"}
 
 
 def get_cpp_extensions():
@@ -33,6 +33,20 @@ def get_cpp_extensions():
     Returns a set of common C++ source and header file extensions.
     """
     return get_cpp_header_extensions() | get_cpp_source_extensions()
+
+
+def get_non_cpp_extensions():
+    """
+    Returns a set of common build, script and configuration file extensions.
+    """
+    return {".cmake", ".py", ".sh", ".yml", ".yaml"}
+
+
+def get_commentable_extensions():
+    """
+    Returns a set of file extensions that can contain a comment.
+    """
+    return get_cpp_extensions() | get_non_cpp_extensions()
 
 
 def _as_matcher(ignores, repo_path):
@@ -129,19 +143,6 @@ def get_beman_include_headers(repo_path, ignores=None):
     return beman_headers
 
 
-COMMENTABLE_EXTENSIONS = {
-    # C++
-    ".cpp", ".hpp", ".h", ".hxx", ".cxx", ".cc",
-    # CMake
-    ".cmake",
-    # Python
-    ".py",
-    # Shell
-    ".sh",
-    # YAML/YML
-    ".yml", ".yaml",
-}
-
 COMMENTABLE_FILENAMES = {
     "CMakeLists.txt",
     "Dockerfile",
@@ -155,6 +156,7 @@ def get_commentable_files(repo_path, ignores=None):
     """
     repo_path = Path(repo_path)
     matcher = _as_matcher(ignores, repo_path)
+    commentable_extensions = get_commentable_extensions()
 
     matched_files = []
 
@@ -168,7 +170,7 @@ def get_commentable_files(repo_path, ignores=None):
 
         for f in files:
             f_path = rel_root / f
-            if f_path.suffix in COMMENTABLE_EXTENSIONS or f_path.name in COMMENTABLE_FILENAMES:
+            if f_path.suffix in commentable_extensions or f_path.name in COMMENTABLE_FILENAMES:
                 if not matcher.is_ignored(f_path, is_dir=False):
                     matched_files.append(f_path)
 
