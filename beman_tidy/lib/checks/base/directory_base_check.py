@@ -73,7 +73,7 @@ class DirectoryBaseCheck(BaseCheck):
         Read the directory content.
         """
         try:
-            return list(self.path.iterdir())
+            return [path for path in self.path.iterdir() if self.exists(path)]
         except Exception:
             return []
 

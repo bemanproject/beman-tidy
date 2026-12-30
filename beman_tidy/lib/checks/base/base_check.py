@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from ..system.registry import get_beman_standard_check_name_by_class
-from ...utils.config import get_rule_repo_info
+from ...utils.config import get_rule_repo_info, is_ignored
 from ...utils.string import (
     red_color,
     yellow_color,
@@ -119,6 +119,24 @@ class BaseCheck(ABC):
         If should_skip(), the pipeline will skip the check and not run pre_check(), check() and fix().
         """
         return False
+
+    def is_ignored(self, path):
+        """
+        Check if a path of the repository is ignored.
+        """
+        return is_ignored(self.repo_info, path.relative_to(self.repo_path))
+
+    def find_files(self, directory, pattern="*"):
+        """
+        Find the files under a directory that are not ignored.
+        """
+        return (path for path in directory.rglob(pattern) if path.is_file() and not self.is_ignored(path))
+
+    def exists(self, path):
+        """
+        Check if a file exists and is not ignored, or if a directory has such files.
+        """
+        return any(self.find_files(path)) if path.is_dir() else path.exists() and not self.is_ignored(path)
 
     def pre_check(self):
         """
