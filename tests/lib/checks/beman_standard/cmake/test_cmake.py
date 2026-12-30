@@ -494,6 +494,22 @@ def test__cmake_avoid_passthroughs__valid(repo_info, beman_standard_check_config
         beman_standard_check_config,
     )
 
+    run_check_for_each_path(
+        True,
+        [Path(f"{valid_prefix}/valid-avoid_passthroughs-repo-v1/")],
+        CMakeAvoidPassthroughsCheck,
+        dict(repo_info, config={"ignored_paths": [{"third_party/": ["cmake.avoid_passthroughs"]}]}),
+        beman_standard_check_config,
+    )
+
+    run_check_for_each_path(
+        True,
+        [Path(f"{valid_prefix}/valid-avoid_passthroughs-repo-v1/")],
+        CMakeAvoidPassthroughsCheck,
+        dict(repo_info, config={"disabled_rules": [{"cmake.*": ["third_party/"]}]}),
+        beman_standard_check_config,
+    )
+
 
 def test__cmake_avoid_passthroughs__invalid(repo_info, beman_standard_check_config):
     """
@@ -525,6 +541,14 @@ def test__cmake_avoid_passthroughs__invalid(repo_info, beman_standard_check_conf
         invalid_cmake_paths,
         CMakeAvoidPassthroughsCheck,
         repo_info,
+        beman_standard_check_config,
+    )
+
+    run_check_for_each_path(
+        False,
+        [Path(f"{valid_prefix}/valid-avoid_passthroughs-repo-v1/")],
+        CMakeAvoidPassthroughsCheck,
+        dict(repo_info, config={"ignored_paths": [{"third_party/": ["cmake.default"]}], "disabled_rules": [{"file.*": ["third_party/"]}]}),
         beman_standard_check_config,
     )
 

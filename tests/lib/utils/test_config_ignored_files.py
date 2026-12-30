@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 from pathlib import Path
-from beman_tidy.lib.utils.config import is_ignored
+from beman_tidy.lib.utils.config import get_rule_repo_info, is_ignored
 
 # These tests cover the 'ignored_paths' patterns alone, so .gitignore is off:
 # see test_config_gitignore.py for how the two sources combine.
@@ -66,3 +66,38 @@ def test_is_ignored_slash_handling():
     # Both should work whether or not they have a trailing slash in config
     assert is_ignored(repo_info, Path("build/test.o")) is True
     assert is_ignored(repo_info, Path("docs/test.md")) is True
+
+def test_is_ignored_mapped_to_rules():
+    """Test that paths mapped to rules, from both 'ignored_paths' and 'disabled_rules', are ignored only for those rules."""
+    repo_info = {
+        "config": {
+            "ignored_paths": ["build/", {"third_party/": ["file.copyright", "cmake.*"]}],
+            "disabled_rules": [{"file.*": ["examples/"]}],
+            "use_gitignore": False,
+        }
+    }
+    copyright_repo_info = get_rule_repo_info(repo_info, "file.copyright")
+    assert is_ignored(copyright_repo_info, Path("build/main.o")) is True
+    assert is_ignored(copyright_repo_info, Path("third_party/dep.hpp")) is True
+    assert is_ignored(copyright_repo_info, Path("examples/main.cpp")) is True
+
+    cmake_repo_info = get_rule_repo_info(repo_info, "cmake.default")
+    assert is_ignored(cmake_repo_info, Path("third_party/dep.hpp")) is True
+    assert is_ignored(cmake_repo_info, Path("examples/main.cpp")) is False
+
+    readme_repo_info = get_rule_repo_info(repo_info, "readme.title")
+    assert is_ignored(readme_repo_info, Path("build/main.o")) is True
+    assert is_ignored(readme_repo_info, Path("third_party/dep.hpp")) is False
+    assert is_ignored(repo_info, Path("third_party/dep.hpp")) is False
+
+def test_get_rule_repo_info_twice():
+    """Test that resolving the repository info again for the same rule changes nothing."""
+    repo_info = {
+        "config": {
+            "ignored_paths": ["build/", {"third_party/": ["file.*"]}],
+            "disabled_rules": ["readme.title", {"file.copyright": ["examples/"]}],
+        }
+    }
+    copyright_repo_info = get_rule_repo_info(repo_info, "file.copyright")
+    assert copyright_repo_info["config"]["ignored_paths"] == ["build/", "third_party/", "examples/"]
+    assert get_rule_repo_info(copyright_repo_info, "file.copyright") == copyright_repo_info

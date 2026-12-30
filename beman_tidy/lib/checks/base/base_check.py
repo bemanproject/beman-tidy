@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 from ..system.registry import get_beman_standard_check_name_by_class
+from ...utils.config import get_rule_repo_info
 from ...utils.string import (
     red_color,
     yellow_color,
@@ -67,7 +68,7 @@ class BaseCheck(ABC):
         assert self.full_text_body is not None
 
         # set repo info
-        self.repo_info = repo_info
+        self.repo_info = get_rule_repo_info(repo_info, self.name)
         assert "name" in repo_info
         self.repo_name = repo_info["name"]
         # short_name = repo name from remote URL (upstream/origin); use it for library name and paths
