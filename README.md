@@ -188,6 +188,7 @@ tests, build/install, and running `beman-tidy` on `bemanproject/exemplar`.
 The following configuration options may be used in a `.beman-tidy.yaml` file:
 
 - `ignored_paths` - A list of patterns for paths to be excluded from all checks.
+  - Extends the default list in [`beman_tidy/.beman-tidy.yaml`](beman_tidy/.beman-tidy.yaml). A `!` entry re-includes a default path.
   - Entries use [`.gitignore` pattern syntax](https://git-scm.com/docs/gitignore#_pattern_format): wildcards (`*`, `?`, `[abc]`), `**` for spanning directories, a leading `/` to anchor a pattern to the repository root, a trailing `/` to match directories only, and a leading `!` to re-include a path.
   - To ignore a specific file, provide its full path relative to the repository root.
   - To ignore a directory, provide the path to that directory. This will ignore the directory itself and all files and subdirectories within it. A trailing slash (`/`) is optional.
@@ -224,7 +225,7 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
   ```
 
 - Ignore sources are consulted in this order, and the first pattern that matches decides:
-  1. `ignored_paths` from `.beman-tidy.yaml`
+  1. `ignored_paths` from `.beman-tidy.yaml`, then the default list
   2. the `.gitignore` files of the repository, deepest directory first
   3. beman-tidy's built-in ignores (`build/`, `.git/`, `__pycache__/`, IDE directories, ...)
 

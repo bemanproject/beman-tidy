@@ -142,19 +142,13 @@ class DirectoryTestsCheck(BemanTreeDirectoryCheck):
         super().__init__(repo_info, beman_standard_check_config, "tests")
 
     def check(self):
-        # Exclude directories that are not part of the tests.
-        exclude_dirs = [".github", f"tests/beman/{self.short_name}", ".git", "infra"]
-        if self.short_name == "exemplar":
-            exclude_dirs.append("cookiecutter")
-
-        # Find all test files in the repository outside the excluded directories.
+        # Find all test files in the repository outside tests/beman/<short_name>.
         misplaced_test_files = []
         for p in self.find_files(self.repo_path, "*.test.*"):
-            rel_p = p.relative_to(self.repo_path).as_posix()
-            if not any(excluded in rel_p for excluded in exclude_dirs):
+            if not p.is_relative_to(self.path):
                 misplaced_test_files.append(p)
 
-        # Check if any test files are misplaced outside the excluded directories.
+        # Check if any test files are misplaced.
         if len(misplaced_test_files) > 0:
             for misplaced_test_file in misplaced_test_files:
                 display_path = normalize_path_for_display(misplaced_test_file, self.repo_path)
@@ -242,20 +236,13 @@ class DirectoryDocsCheck(DirectoryBaseCheck):
         return True
 
     def check(self):
-        # Exclude directories that are not part of the documentation.
-        exclude_dirs = ["src", "papers", "examples", ".github", "infra"]
-        if self.exists(self.path):
-            exclude_dirs.append("docs")
-        if self.short_name == "exemplar":
-            exclude_dirs.append("cookiecutter")
-
         tolerated_files = _get_tolerated_root_files()
 
-        # Find all MD files in the repository.
+        # Find all MD files in the repository outside docs/.
         misplaced_md_files = [
             p
             for p in self.find_files(self.repo_path, "*.md")
-            if not any(excluded in p.relative_to(self.repo_path).as_posix().split('/') for excluded in exclude_dirs)
+            if not p.is_relative_to(self.path)
             and p.name not in tolerated_files
         ]
 
@@ -308,13 +295,6 @@ class DirectoryPapersCheck(DirectoryBaseCheck):
             ├── README.md
             └── abstract.bst
         """
-        # Exclude directories that are not part of the papers/ directory.
-        exclude_dirs = ["src", "docs", "examples", ".github", "infra", "antora"]
-        if self.exists(self.path):
-            exclude_dirs.append("papers")
-        if self.short_name == "exemplar":
-            exclude_dirs.append("cookiecutter")
-
         paper_extensions = _get_paper_extensions()
         tolerated_files = _get_tolerated_root_files()
 
@@ -322,9 +302,8 @@ class DirectoryPapersCheck(DirectoryBaseCheck):
         misplaced_paper_files = []
         for extension in paper_extensions:
             for p in self.find_files(self.repo_path, f"*{extension}"):
-                # Exclude files that are already in excluded directories.
                 if (
-                    not any(excluded in p.relative_to(self.repo_path).as_posix() for excluded in exclude_dirs)
+                    not p.is_relative_to(self.path)
                     and p.name not in tolerated_files
                 ):
                     misplaced_paper_files.append(p)
