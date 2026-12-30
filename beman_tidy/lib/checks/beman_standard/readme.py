@@ -106,7 +106,7 @@ class ReadmeBadgesCheck(ReadmeBaseCheck):
         self.log(
             "Please add required badges in README.md file. See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#readmebadges for the desired format."
         )
-        return True
+        return False
 
 
 @register_beman_standard_check("readme.implements")
@@ -148,7 +148,7 @@ class ReadmeImplementsCheck(ReadmeBaseCheck):
         self.log(
             "Please write a Implements line in README.md file. See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#readmeimplements for the desired format."
         )
-        return True
+        return False
 
 
 @register_beman_standard_check("readme.library_status")
@@ -178,7 +178,7 @@ class ReadmeLibraryStatusCheck(ReadmeBaseCheck):
         self.log(
             "Please write a Status line in README.md file. See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#readmelibrary_status for the desired format."
         )
-        return True
+        return False
 
 
 @register_beman_standard_check("readme.license")
@@ -219,4 +219,4 @@ class ReadmeLicenseCheck(ReadmeBaseCheck):
         self.log(
             "Please write a License section in README.md file. See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#readmelicense for the desired format."
         )
-        return True
+        return False
