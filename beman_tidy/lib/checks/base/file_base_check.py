@@ -110,7 +110,10 @@ class FileBaseCheck(BaseCheck):
         """
         Write the lines to the file.
         """
-        self.write("\n".join(lines))
+        content = ""
+        for line in lines:
+            content += line.rstrip("\n") + "\n"
+        self.write(content)
 
     def replace_line(self, line_number, new_line):
         """
