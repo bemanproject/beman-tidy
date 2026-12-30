@@ -141,6 +141,17 @@ def test_load_repo_config_custom_path(tmp_path):
     config = load_repo_config(tmp_path, config_path=str(config_file))
     assert config == expected_config
 
+@pytest.mark.parametrize("user_config, warnings", [
+    ({"ignored_paths": ["a.hpp:1", {"b.hpp:3-5": ["file.names"]}]}, 1),
+    ({"disabled_rules": [{"file.names": ["a.hpp:1"]}]}, 1),
+    ({"ignored_paths": ["a.hpp"]}, 0),
+])
+def test_load_repo_config_lines_warning(user_config, warnings, tmp_path, capsys):
+    """Test that ignoring lines by number produces one warning, and ignoring whole files none."""
+    (tmp_path / ".beman-tidy.yaml").write_text(yaml.dump(user_config))
+    load_repo_config(tmp_path)
+    assert capsys.readouterr().out.count("Warning: .beman-tidy.yaml ignores lines by number") == warnings
+
 def test_load_repo_config_not_found_default(tmp_path):
     """Test loading when the default configuration file does not exist."""
     config = load_repo_config(tmp_path)
