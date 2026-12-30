@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+import re
 import sys
 import yaml
 import logging
 
+from functools import lru_cache
 from pathlib import Path
 from pathspec import GitIgnoreSpec
 from beman_tidy.lib.utils import ignore
@@ -15,6 +17,11 @@ setup_logging()
 IGNORED_PATHS_KEY = "ignored_paths"
 DISABLED_RULES_KEY = "disabled_rules"
 USE_GITIGNORE_KEY = "use_gitignore"
+
+ALL_LINES = range(1, sys.maxsize)
+
+# A path followed by a line or a range of lines, e.g. "include/a.hpp:139" or "include/a.hpp:139-140".
+PATH_WITH_LINES_RE = re.compile(r"(?P<path>.+):(?P<first>\d+)(?:-(?P<last>\d+))?")
 
 # .gitignore is honored unless the repository configuration opts out.
 DEFAULT_USE_GITIGNORE = True
@@ -45,6 +52,11 @@ def validate_config(config):
     for path, _ in _get_ignore_entries(config):
         if not isinstance(path, str):
             logging.error(f"Error: Invalid entry in '{IGNORED_PATHS_KEY}': {path}. Must be a string.")
+            return False
+
+        path, lines = split_lines(path)
+        if not lines or lines.start < 1:
+            logging.error(f"Error: Invalid lines for '{path}' in .beman-tidy.yaml. Must be <first>-<last>, starting from 1.")
             return False
 
         clean_path = path.rstrip("/")
@@ -138,10 +150,10 @@ def get_disabled_rules(repo_info, known_rule_names):
         keyed_patterns += [(key, rule) for _, rules in _get_ignore_entries({key: config.get(key)}) for rule in rules or []]
 
     for key, pattern in dict.fromkeys(keyed_patterns):
-        if not any(_matches_rule(name, [pattern.removeprefix("!")]) for name in known_rule_names):
+        if not any(_matches_rule(name, (pattern.removeprefix("!"),)) for name in known_rule_names):
             logging.warning(f"Warning: {key} pattern '{pattern}' does not match any known rule. Skipping.")
 
-    return {name for name in known_rule_names if _matches_rule(name, patterns)}
+    return {name for name in known_rule_names if _matches_rule(name, tuple(patterns))}
 
 
 def is_rule_disabled(rule_name, disabled_rules):
@@ -151,6 +163,7 @@ def is_rule_disabled(rule_name, disabled_rules):
     return rule_name in disabled_rules
 
 
+@lru_cache(maxsize=None)
 def _matches_rule(rule_name, patterns):
     """
     Check if a rule name matches the given rule names or patterns, in .gitignore syntax.
@@ -177,21 +190,52 @@ def _get_ignore_entries(config):
     return entries
 
 
-def get_ignored_paths(config, rule_name=None):
+@lru_cache(maxsize=None)
+def split_lines(entry):
     """
-    Get the paths ignored for a rule. Later overrides earlier (like in gitignore).
+    Split an entry into its path and the lines of it, which are ALL_LINES when it names none.
     """
-    return [path for path, rules in _get_ignore_entries(config) if rules is None or _matches_rule(rule_name, rules)]
+    match = PATH_WITH_LINES_RE.fullmatch(entry)
+    if match is None:
+        return entry, ALL_LINES
+
+    first = int(match["first"])
+    last = int(match["last"] or first)
+    return match["path"], range(first, last + 1)
+
+
+def get_line_ranges(repo_info):
+    """
+    Get the ranges of lines that the configuration names, of any file.
+    """
+    ranges = [split_lines(path)[1] for path, _ in _get_ignore_entries(repo_info.get("config", {}))]
+    return [lines for lines in ranges if lines != ALL_LINES]
+
+
+def get_ignore_patterns(repo_info, line=None):
+    """
+    Get the patterns that decide if the rule in repo_info ignores a line, or a whole file when line is None.
+    Later overrides earlier (like in gitignore).
+    """
+    patterns = []
+    for entry, rules in _get_ignore_entries(repo_info.get("config", {})):
+        path, lines = split_lines(entry)
+        if line is not None:
+            matches_line = line in lines
+        else:
+            # A file is not ignored as a whole if some of its lines are checked.
+            matches_line = lines == ALL_LINES or path.startswith("!")
+
+        if matches_line and (rules is None or _matches_rule(repo_info.get("rule_name"), tuple(rules))):
+            patterns.append(path)
+    return patterns
 
 
 def get_rule_repo_info(repo_info, rule_name):
     """
-    Get the repository info as seen by a rule, with 'ignored_paths' resolved for that rule.
+    Get the repository info as seen by a rule.
     """
-    config = repo_info.get("config", {})
-    disabled_rules = [rule for rule in config.get(DISABLED_RULES_KEY) or [] if isinstance(rule, str)]
-    rule_config = {**config, IGNORED_PATHS_KEY: get_ignored_paths(config, rule_name), DISABLED_RULES_KEY: disabled_rules}
-    return {**repo_info, "config": rule_config}
+    return {**repo_info, "rule_name": rule_name}
 
 
 def get_default_config_path():
@@ -240,26 +284,29 @@ def load_repo_config(repo_path, config_path=None):
     return merged_config
 
 
-def get_ignore_matcher(repo_info):
+def get_ignore_matcher(repo_info, line=None):
     """
     Returns the IgnoreMatcher for the repository, combining the built-in ignores,
     the configured 'ignored_paths' and - unless 'use_gitignore' is false - the
     .gitignore files of the repository.
+
+    @param line: The number of the line to match, or None for whole files.
     """
     config = repo_info.get("config", {})
     return ignore.get_ignore_matcher(
         repo_info.get("top_level", "."),
-        get_ignored_paths(config),
+        get_ignore_patterns(repo_info, line),
         config.get(USE_GITIGNORE_KEY, DEFAULT_USE_GITIGNORE),
     )
 
 
-def is_ignored(repo_info, relative_path, is_dir=None):
+def is_ignored(repo_info, relative_path, is_dir=None, line=None):
     """
-    Check if a given path is ignored by the configuration.
+    Check if a given path, or only a line of it, is ignored by the configuration.
     A path can be a file or a directory.
     If a directory is ignored, all its children are also ignored.
 
     @param is_dir: Whether the path is a directory. Determined from disk when None.
+    @param line: The number of the line to check, or None for the whole path.
     """
-    return get_ignore_matcher(repo_info).is_ignored(relative_path, is_dir=is_dir)
+    return get_ignore_matcher(repo_info, line).is_ignored(relative_path, is_dir=is_dir)

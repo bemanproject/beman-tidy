@@ -102,7 +102,7 @@ class RepositoryDisallowGitSubmodulesCheck(FileBaseCheck):
         return True
 
     def check(self):
-        if self.path.exists():
+        if self.exists(self.path):
             content = self.read()
 
             # Regex pattern to match "wg21" submodule

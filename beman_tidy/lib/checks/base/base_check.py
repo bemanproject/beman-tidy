@@ -6,7 +6,8 @@ import logging
 from pathlib import Path
 
 from ..system.registry import get_beman_standard_check_name_by_class
-from ...utils.config import get_rule_repo_info, is_ignored
+from ...utils.config import get_line_ranges, get_rule_repo_info, is_ignored
+from ...utils.ignored_lines import are_all_lines_ignored, restore_ignored_lines, strip_ignored_lines
 from ...utils.string import (
     red_color,
     yellow_color,
@@ -120,11 +121,23 @@ class BaseCheck(ABC):
         """
         return False
 
+    def _get_relative_path(self, path):
+        return path.relative_to(self.repo_path) if path.is_relative_to(self.repo_path) else path
+
     def is_ignored(self, path):
         """
-        Check if a path of the repository is ignored.
+        Check if a path of the repository is ignored, or if all the lines of the file are.
         """
-        return is_ignored(self.repo_info, path.relative_to(self.repo_path))
+        relative_path = self._get_relative_path(path)
+        if is_ignored(self.repo_info, relative_path):
+            return True
+        if not get_line_ranges(self.repo_info) or not path.is_file():
+            return False
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        return are_all_lines_ignored(self.repo_info, relative_path, text)
 
     def find_files(self, directory, pattern="*"):
         """
@@ -137,6 +150,24 @@ class BaseCheck(ABC):
         Check if a file exists and is not ignored, or if a directory has such files.
         """
         return any(self.find_files(path)) if path.is_dir() else path.exists() and not self.is_ignored(path)
+
+    def read_file(self, path, errors="replace"):
+        """
+        Read a file without its ignored lines.
+        """
+        text = path.read_text(encoding="utf-8", errors=errors)
+        return strip_ignored_lines(self.repo_info, self._get_relative_path(path), text)
+
+    def write_file(self, path, content):
+        """
+        Write a file and keep its ignored lines.
+        """
+        if get_line_ranges(self.repo_info) and path.exists():
+            text = path.read_text(encoding="utf-8")
+            stripped_text = strip_ignored_lines(self.repo_info, self._get_relative_path(path), text)
+            content = restore_ignored_lines(text, stripped_text, content)
+
+        path.write_text(content, encoding="utf-8")
 
     def pre_check(self):
         """

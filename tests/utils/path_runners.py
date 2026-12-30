@@ -89,6 +89,9 @@ def run_fix_inplace_for_each_file_path(
         repo_info = "beman.exemplar"
         beman_standard_check_config = "beman_tidy/.beman-standard.yaml"
     """
+    # The .gitignore of this repository ignores the temporary files.
+    repo_info["config"]["use_gitignore"] = False
+
     for invalid_path in invalid_file_paths:
         check_instance = check_class(repo_info, beman_standard_check_config)
         check_instance.path = Path(f"{invalid_path}.delete_me")

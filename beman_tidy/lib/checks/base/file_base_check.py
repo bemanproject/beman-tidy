@@ -3,12 +3,13 @@
 
 from abc import abstractmethod
 from collections.abc import Callable, Iterable
+from io import StringIO
 import re
 from pathlib import Path
 
 from beman_tidy.lib.utils.string import normalize_path_for_display
 from .base_check import BaseCheck
-from ...utils.config import is_ignored, get_ignore_matcher
+from ...utils.config import get_ignore_matcher
 
 
 class FileBaseCheck(BaseCheck):
@@ -53,7 +54,7 @@ class FileBaseCheck(BaseCheck):
         """
         if super().should_skip():
             return True
-        return is_ignored(self.repo_info, self.relative_path)
+        return self.is_ignored(self.repo_path / self.relative_path)
 
     @abstractmethod
     def check(self):
@@ -74,8 +75,7 @@ class FileBaseCheck(BaseCheck):
         Read the file content.
         """
         try:
-            with open(self.path, "r") as file:
-                return file.read()
+            return self.read_file(self.path, errors="strict")
         except Exception:
             return ""
 
@@ -83,11 +83,7 @@ class FileBaseCheck(BaseCheck):
         """
         Read the file content as lines.
         """
-        try:
-            with open(self.path, "r") as file:
-                return file.readlines()
-        except Exception:
-            return []
+        return StringIO(self.read()).readlines()
 
     def read_lines_strip(self) -> list[str]:
         """
@@ -100,8 +96,7 @@ class FileBaseCheck(BaseCheck):
         Write the content to the file.
         """
         try:
-            with open(self.path, "w") as file:
-                file.write(content)
+            self.write_file(self.path, content)
         except Exception as e:
             display_path = normalize_path_for_display(self.path, self.repo_path)
             self.log(f"Error writing the file '{display_path}': {e}")

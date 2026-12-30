@@ -34,7 +34,7 @@ class DirectoryBaseCheck(BaseCheck):
             self.log("The path is not set.")
             return False
 
-        if not self.path.exists():
+        if not self.exists(self.path):
             display_path = normalize_path_for_display(self.path, self.repo_path)
             self.log(f"The directory '{display_path}' does not exist.")
             return False

@@ -194,6 +194,8 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
   - To ignore a directory, provide the path to that directory. This will ignore the directory itself and all files and subdirectories within it. A trailing slash (`/`) is optional.
   - A pattern without a `/` matches at any depth, so `detail` ignores every `detail` entry in the repository, while `/detail` only ignores the one in the root.
   - To ignore a path only for some rules, map it to a list of rule names or patterns (e.g., `file.*`).
+  - To ignore only some lines of a file, add them after its path (e.g., `:139` or `:139-140`). An entry without lines ignores all of them.
+    In CMake files, a command is ignored as a whole, and an `if()` together with its `else()` and `endif()`.
 
 - Example:
   ```yaml
@@ -212,6 +214,13 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
 
     # Ignores a directory only for the copyright check
     - include/beman/optional/detail/stl_interfaces/: [file.copyright]
+
+    # Ignores two lines of a file
+    - include/beman/optional/optional.hpp:139-140
+
+    # Ignores a file only for one rule, except for ten of its lines
+    - include/beman/optional/config.hpp: [cpp.no_flag_forking]
+    - "!include/beman/optional/config.hpp:20-29": [cpp.no_flag_forking]
   ```
 
 - `use_gitignore` - Whether the `.gitignore` files of the repository are honored. Defaults to `true`.
