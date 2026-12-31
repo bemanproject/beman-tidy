@@ -1,3 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 # Default beman-tidy configuration
+
+ignored_paths:
+  - .github/: [directory.tests, directory.docs, directory.papers]
+  - infra/: [directory.tests, directory.docs, directory.papers]
+  - src/: [directory.docs, directory.papers]
+  - examples/: [directory.docs, directory.papers]
+  - papers/: [directory.docs]
+  - docs/: [directory.papers]
+  - antora/: [directory.papers]

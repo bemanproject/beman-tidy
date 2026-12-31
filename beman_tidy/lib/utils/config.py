@@ -229,12 +229,13 @@ def load_repo_config(repo_path, config_path=None):
         logging.error(f"Error: Configuration file specified not found at '{config_path}'")
         sys.exit(1)
 
-    # Merge configurations
+    if not validate_config(user_config):
+        sys.exit(1)
+
+    # Merge configurations: the user's ignored paths extend the default ones
     merged_config = default_config.copy()
     merged_config.update(user_config)
-
-    if not validate_config(merged_config):
-        sys.exit(1)
+    merged_config[IGNORED_PATHS_KEY] = default_config[IGNORED_PATHS_KEY] + (user_config.get(IGNORED_PATHS_KEY) or [])
 
     return merged_config
 

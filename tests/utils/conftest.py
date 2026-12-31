@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 import pytest
+from beman_tidy.lib.utils.config import load_repo_config
 from beman_tidy.lib.utils.git import load_beman_standard_config
 
 
@@ -18,6 +19,7 @@ def mock_repo_info():
         "commit_hash": 0,
         "status": "",
         "unstaged_changes": "",
+        "config": load_repo_config("."),
     }
 
 

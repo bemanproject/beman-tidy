@@ -114,7 +114,7 @@ def test_load_repo_config_default(tmp_path):
     user_config_content = {
         "ignored_paths": ["build/"]
     }
-    expected_config.update(user_config_content)
+    expected_config["ignored_paths"] += user_config_content["ignored_paths"]
 
     config_file = tmp_path / ".beman-tidy.yaml"
     with open(config_file, "w") as f:
@@ -132,7 +132,7 @@ def test_load_repo_config_custom_path(tmp_path):
     user_config_content = {
         "ignored_paths": ["dist/"]
     }
-    expected_config.update(user_config_content)
+    expected_config["ignored_paths"] += user_config_content["ignored_paths"]
     
     config_file = tmp_path / "custom_config.yaml"
     with open(config_file, "w") as f:
@@ -144,7 +144,7 @@ def test_load_repo_config_custom_path(tmp_path):
 def test_load_repo_config_not_found_default(tmp_path):
     """Test loading when the default configuration file does not exist."""
     config = load_repo_config(tmp_path)
-    assert config == {}
+    assert config == yaml.safe_load(get_default_config_path().read_text())
 
 def test_load_repo_config_not_found_custom(tmp_path, capsys):
     """Test loading when a custom configuration file does not exist."""
