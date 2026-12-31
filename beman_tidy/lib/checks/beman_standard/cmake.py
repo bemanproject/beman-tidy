@@ -337,7 +337,7 @@ class CMakeUseFindPackageCheck(BaseCheck):
     def check(self):
         for cmake_file in self._cmake_files_to_check():
             try:
-                content = cmake_file.read_text(encoding="utf-8", errors="replace")
+                content = self.read_file(cmake_file)
             except OSError:
                 continue
 
@@ -505,9 +505,7 @@ class CMakePassiveProjectsCheck(BaseCheck):
         Returns the content of a CMake file, or None if it cannot be read.
         """
         try:
-            return (self.repo_path / rel_path).read_text(
-                encoding="utf-8", errors="ignore"
-            )
+            return self.read_file(self.repo_path / rel_path, errors="ignore")
         except OSError as e:
             self.log(f"{rel_path}: cannot read CMake file ({e}).")
             return None
@@ -570,10 +568,11 @@ class CMakePassiveProjectsCheck(BaseCheck):
         """
         paths = []
         for preset_file in self._PRESET_FILES:
+            preset_path = self.repo_path / preset_file
+            if not self.exists(preset_path):
+                continue
             try:
-                presets = json.loads(
-                    (self.repo_path / preset_file).read_text(encoding="utf-8")
-                )
+                presets = json.loads(self.read_file(preset_path, errors="strict"))
             except (OSError, ValueError):
                 continue
             for preset in (
@@ -1337,7 +1336,7 @@ class CMakePassiveTargetsCheck(BaseCheck):
                 self.log(f"CMake file '{path}' does not exist or is not a file.")
                 return None
             try:
-                content = path.read_text(encoding="utf-8", errors="ignore")
+                content = self.read_file(path, errors="ignore")
             except OSError as exc:
                 self.log(f"Unable to read CMake file '{path}': {exc}")
                 return None
@@ -1353,7 +1352,7 @@ class CMakePassiveTargetsCheck(BaseCheck):
         for rel_path in get_cmake_files(self.repo_path, ignores=ignores):
             abs_path = self.repo_path / rel_path
             try:
-                result[rel_path] = abs_path.read_text(encoding="utf-8", errors="ignore")
+                result[rel_path] = self.read_file(abs_path, errors="ignore")
             except OSError as exc:
                 self.log(f"Unable to read CMake file '{rel_path}': {exc}")
                 return None
@@ -1704,7 +1703,7 @@ class CMakeNoSingleUseVarsCheck(CMakeBaseCheck):
             if relative_path == root_cmake:
                 continue
             try:
-                content = (self.repo_path / relative_path).read_text(encoding="utf-8")
+                content = self.read_file(self.repo_path / relative_path, errors="strict")
                 commands.extend(
                     item
                     for item in cmake_parser.parser.parse_raw(content, skip_comments=True)
@@ -1838,7 +1837,7 @@ class CMakeAvoidPassthroughsCheck(CMakeBaseCheck):
 
             display_path = normalize_path_for_display(path, self.repo_path)
             try:
-                content = path.read_text(encoding="utf-8", errors="replace")
+                content = self.read_file(path)
                 # parse_raw() is lazy: materialize it here so parse errors are caught.
                 commands = _commands(cmake_parser.parser.parse_raw(content, skip_comments=True))
             except (OSError, cmake_parser.error.CMakeParseError):
