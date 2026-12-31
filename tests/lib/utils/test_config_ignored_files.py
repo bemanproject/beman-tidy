@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 from pathlib import Path
+from beman_tidy.lib.checks.beman_standard.directory import DirectoryDocsCheck
 from beman_tidy.lib.utils.config import get_rule_repo_info, is_ignored
 
 # These tests cover the 'ignored_paths' patterns alone, so .gitignore is off:
@@ -49,6 +50,18 @@ def test_is_ignored_multiple_paths():
     assert is_ignored(repo_info, Path("temp.txt")) is True
     assert is_ignored(repo_info, Path("docs/internal/secret.md")) is True
     assert is_ignored(repo_info, Path("docs/readme.md")) is False
+
+def test_checks_see_only_files_not_ignored(tmp_path, repo_info, beman_standard_check_config):
+    """Test that an ignored file is missing for a check, and so is a directory with only ignored files."""
+    for path in ["docs/kept.md", "docs/ignored.md", "lib/ignored.md"]:
+        (tmp_path / path).parent.mkdir(exist_ok=True)
+        (tmp_path / path).touch()
+    repo_info.update(top_level=tmp_path, config={"ignored_paths": ["ignored.md"], "use_gitignore": False})
+    check = DirectoryDocsCheck(repo_info, beman_standard_check_config)
+
+    assert list(check.find_files(tmp_path)) == [tmp_path / "docs/kept.md"]
+    assert check.exists(tmp_path / "docs")
+    assert not check.exists(tmp_path / "lib")
 
 def test_is_ignored_no_config():
     """Test behavior when no ignored_paths are configured."""

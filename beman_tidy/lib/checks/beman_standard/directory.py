@@ -6,7 +6,6 @@ from abc import ABC
 from ..base.directory_base_check import DirectoryBaseCheck
 from ..system.registry import register_beman_standard_check
 from beman_tidy.lib.utils.string import normalize_path_for_display
-from ...utils.config import is_ignored
 
 
 # [directory.*] checks category.
@@ -85,7 +84,7 @@ class DirectorySourcesCheck(BemanTreeDirectoryCheck):
         forbidden_source_locations = ["source/", "sources/", "lib/", "library/"]
         for forbidden_prefix in forbidden_source_locations:
             forbidden_prefix = self.repo_path / forbidden_prefix
-            if forbidden_prefix.exists():
+            if self.exists(forbidden_prefix):
                 display_path = normalize_path_for_display(forbidden_prefix, self.repo_path)
                 self.log(
                     f"Please move source files from {display_path} to src/beman/{self.short_name}. See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#directorysources for more information."
@@ -93,7 +92,7 @@ class DirectorySourcesCheck(BemanTreeDirectoryCheck):
                 return False
 
         # If `src/` exists, src/beman/<short_name> also should exist.
-        if (self.repo_path / "src/").exists() and not self.path.exists():
+        if self.exists(self.repo_path / "src/") and not self.exists(self.path):
             self.log(
                 f"Please use the required source files location: src/beman/{self.short_name}. See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#directorysources for more information."
             )
@@ -150,11 +149,10 @@ class DirectoryTestsCheck(BemanTreeDirectoryCheck):
 
         # Find all test files in the repository outside the excluded directories.
         misplaced_test_files = []
-        for p in self.repo_path.rglob("*.test.*"):
+        for p in self.find_files(self.repo_path, "*.test.*"):
             rel_p = p.relative_to(self.repo_path).as_posix()
             if not any(excluded in rel_p for excluded in exclude_dirs):
-                if not is_ignored(self.repo_info, p.relative_to(self.repo_path)):
-                    misplaced_test_files.append(p)
+                misplaced_test_files.append(p)
 
         # Check if any test files are misplaced outside the excluded directories.
         if len(misplaced_test_files) > 0:
@@ -169,8 +167,8 @@ class DirectoryTestsCheck(BemanTreeDirectoryCheck):
             return False
 
         # Check if the repository has at least one relevant test inside tests/beman/<short_name>.
-        relevant_test_files = list(self.path.rglob("*.test.*"))
-        relevant_cmake_files = list(self.path.rglob("CMakeLists.txt"))
+        relevant_test_files = list(self.find_files(self.path, "*.test.*"))
+        relevant_cmake_files = list(self.find_files(self.path, "CMakeLists.txt"))
 
         if len(relevant_test_files) == 0 or len(relevant_cmake_files) == 0:
             self.log(
@@ -204,14 +202,14 @@ class DirectoryExamplesCheck(DirectoryBaseCheck):
         └── identity_direct_usage.cpp
         """
         # Check if the examples/ directory contains at least one relevant example.
-        if len(list(self.path.glob("**/*.cpp"))) == 0:
+        if len(list(self.find_files(self.path, "*.cpp"))) == 0:
             self.log(
                 "Missing one relevant example - cannot find examples/**/*.cpp. "
                 "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#directoryexamples for more information."
             )
             return False
 
-        if len(list(self.path.glob("**/*CMakeLists.txt"))) == 0:
+        if len(list(self.find_files(self.path, "*CMakeLists.txt"))) == 0:
             self.log(
                 "Missing CMakeLists.txt for examples - cannot find examples/**/*CMakeLists.txt. "
                 "See https://github.com/bemanproject/beman/blob/main/docs/beman_standard.md#directoryexamples for more information."
@@ -246,7 +244,7 @@ class DirectoryDocsCheck(DirectoryBaseCheck):
     def check(self):
         # Exclude directories that are not part of the documentation.
         exclude_dirs = ["src", "papers", "examples", ".github", "infra"]
-        if self.path.exists():
+        if self.exists(self.path):
             exclude_dirs.append("docs")
         if self.short_name == "exemplar":
             exclude_dirs.append("cookiecutter")
@@ -256,10 +254,9 @@ class DirectoryDocsCheck(DirectoryBaseCheck):
         # Find all MD files in the repository.
         misplaced_md_files = [
             p
-            for p in self.repo_path.rglob("*.md")
+            for p in self.find_files(self.repo_path, "*.md")
             if not any(excluded in p.relative_to(self.repo_path).as_posix().split('/') for excluded in exclude_dirs)
             and p.name not in tolerated_files
-            and not is_ignored(self.repo_info, p.relative_to(self.repo_path))
         ]
 
         # Check if any MD files are misplaced.
@@ -313,7 +310,7 @@ class DirectoryPapersCheck(DirectoryBaseCheck):
         """
         # Exclude directories that are not part of the papers/ directory.
         exclude_dirs = ["src", "docs", "examples", ".github", "infra", "antora"]
-        if self.path.exists():
+        if self.exists(self.path):
             exclude_dirs.append("papers")
         if self.short_name == "exemplar":
             exclude_dirs.append("cookiecutter")
@@ -324,12 +321,11 @@ class DirectoryPapersCheck(DirectoryBaseCheck):
         # Find all misplaced paper-related files in the repository.
         misplaced_paper_files = []
         for extension in paper_extensions:
-            for p in self.repo_path.rglob(f"*{extension}"):
+            for p in self.find_files(self.repo_path, f"*{extension}"):
                 # Exclude files that are already in excluded directories.
                 if (
                     not any(excluded in p.relative_to(self.repo_path).as_posix() for excluded in exclude_dirs)
                     and p.name not in tolerated_files
-                    and not is_ignored(self.repo_info, p.relative_to(self.repo_path))
                 ):
                     misplaced_paper_files.append(p)
 
