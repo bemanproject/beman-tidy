@@ -276,6 +276,12 @@ def load_repo_config(repo_path, config_path=None):
     if not validate_config(user_config):
         sys.exit(1)
 
+    if get_line_ranges({"config": user_config}):
+        logging.warning(
+            "Warning: .beman-tidy.yaml ignores lines by number. We recommend that you use 'beman-tidy off' and 'beman-tidy on' "
+            "comments instead, as they move with the code they're supposed to be ignoring checks on."
+        )
+
     # Merge configurations: the user's ignored paths extend the default ones
     merged_config = default_config.copy()
     merged_config.update(user_config)

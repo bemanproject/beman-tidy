@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from ..system.registry import get_beman_standard_check_name_by_class
-from ...utils.config import get_line_ranges, get_rule_repo_info, is_ignored
+from ...utils.config import get_rule_repo_info, is_ignored
 from ...utils.ignored_lines import are_all_lines_ignored, restore_ignored_lines, strip_ignored_lines
 from ...utils.string import (
     red_color,
@@ -131,7 +131,7 @@ class BaseCheck(ABC):
         relative_path = self._get_relative_path(path)
         if is_ignored(self.repo_info, relative_path):
             return True
-        if not get_line_ranges(self.repo_info) or not path.is_file():
+        if not path.is_file():
             return False
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -162,10 +162,11 @@ class BaseCheck(ABC):
         """
         Write a file and keep its ignored lines.
         """
-        if get_line_ranges(self.repo_info) and path.exists():
+        if path.exists():
             text = path.read_text(encoding="utf-8")
-            stripped_text = strip_ignored_lines(self.repo_info, self._get_relative_path(path), text)
-            content = restore_ignored_lines(text, stripped_text, content)
+            relative_path = self._get_relative_path(path)
+            stripped_text = strip_ignored_lines(self.repo_info, relative_path, text)
+            content = restore_ignored_lines(relative_path, text, stripped_text, content)
 
         path.write_text(content, encoding="utf-8")
 

@@ -195,7 +195,11 @@ The following configuration options may be used in a `.beman-tidy.yaml` file:
   - A pattern without a `/` matches at any depth, so `detail` ignores every `detail` entry in the repository, while `/detail` only ignores the one in the root.
   - To ignore a path only for some rules, map it to a list of rule names or patterns (e.g., `file.*`).
   - To ignore only some lines of a file, add them after its path (e.g., `:139` or `:139-140`). An entry without lines ignores all of them.
+    Prefer `// beman-tidy off` and `// beman-tidy on` comments instead, because they move with the code.
     In CMake files, a command is ignored as a whole, and an `if()` together with its `else()` and `endif()`.
+  - To ignore code from inside the file, put it between `// beman-tidy off` and `// beman-tidy on`, or between `/* beman-tidy off */` and `/* beman-tidy on */` to ignore only a part of a line. Without the second one, the rest of the file is ignored.
+    They are written and work like the [`clang-format` ones](https://clang.llvm.org/docs/ClangFormatStyleOptions.html#disabling-formatting-on-a-piece-of-code), so a line comment can also give a reason (e.g., `// beman-tidy off: generated code`).
+    In CMake files, use `# beman-tidy off` and `# beman-tidy on`.
 
 - Example:
   ```yaml
